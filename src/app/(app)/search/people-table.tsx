@@ -148,7 +148,7 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
         </div>
       )}
 
-      <div className="max-h-[65vh] overflow-auto rounded-2xl bg-white shadow-soft">
+      <div className="isolate max-h-[65vh] overflow-auto rounded-2xl bg-white shadow-soft">
         <table className="w-max min-w-full text-sm">
           <thead className="text-left text-xs font-semibold uppercase tracking-wide text-brand-dark">
             <tr className="bg-[#f9eae8]">
