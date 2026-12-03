@@ -27,6 +27,9 @@ export function parseFilters(params: SearchParams): Filters {
     const v = getAll(k)[0];
     if (v === "filled" || v === "empty") filters[k] = v;
   }
+  // Codes IDCC saisis librement : « 1486, 2216 » ou « 1486 2216 » ; « 44 » vaut « 0044 »
+  const idcc = [...new Set(getAll("idcc").flatMap((s) => s.split(/\D+/)).filter(Boolean).map((c) => c.slice(0, 4).padStart(4, "0")))];
+  if (idcc.length) filters.idcc = idcc.slice(0, 50);
   return filters;
 }
 
@@ -93,6 +96,10 @@ async function conditions(f: Filters, except: FilterField | undefined, viewer: V
     const v = f[k];
     if (!v?.length || k === except) continue;
     conds.push(sql`${sql(k)} IN ${sql(await rawValues(k, v))}`);
+  }
+  // Une fiche peut avoir plusieurs IDCC (« 1486, 2216 ») : correspondance si l'un d'eux est demandé
+  if (f.idcc?.length) {
+    conds.push(sql`string_to_array(replace(coalesce(idcc, ''), ' ', ''), ',') && ${f.idcc}::text[]`);
   }
   // Champ renseigné ou vide (une valeur faite d'espaces compte comme vide)
   for (const k of PRESENCE_FIELDS) {

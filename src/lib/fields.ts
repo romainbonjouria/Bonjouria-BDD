@@ -56,7 +56,9 @@ export type PresenceField = (typeof PRESENCE_FIELDS)[number];
 export type Presence = "filled" | "empty";
 export const PRESENCE_LABEL: Record<PresenceField, string> = { email: "Email", phone: "Téléphone" };
 // Chaque filtre accepte plusieurs valeurs (OU entre valeurs d'un même filtre, ET entre filtres)
-export type Filters = { q?: string; space?: string } & Partial<Record<FilterField, string[]>> & Partial<Record<PresenceField, Presence>>;
+// idcc : codes saisis à la main (une fiche correspond si l'un de ses codes IDCC est dans la liste)
+export type Filters = { q?: string; space?: string; idcc?: string[] } & Partial<Record<FilterField, string[]>> &
+  Partial<Record<PresenceField, Presence>>;
 
 // Champs saisissables une fois pour tout un fichier importé (appliqués aux lignes où la cellule est vide)
 export const BATCH_FIELDS = ["sector", "city"] as const satisfies readonly PersonField[];

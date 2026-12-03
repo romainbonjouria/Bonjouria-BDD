@@ -71,6 +71,17 @@ export default async function SearchPage({
             options={facets[k]}
           />
         ))}
+        <div>
+          <label className="label" htmlFor="idcc">Code IDCC</label>
+          <input
+            id="idcc"
+            name="idcc"
+            defaultValue={filters.idcc?.join(", ")}
+            inputMode="numeric"
+            className={`input ${filters.idcc ? "border-brand bg-indigo-50" : ""}`}
+            placeholder="ex. 1486 ou 1486, 2216"
+          />
+        </div>
         {PRESENCE_FIELDS.map((k) => (
           <PresenceSelect key={`${k}:${filters[k] ?? ""}`} name={k} label={PRESENCE_LABEL[k]} value={filters[k]} />
         ))}
