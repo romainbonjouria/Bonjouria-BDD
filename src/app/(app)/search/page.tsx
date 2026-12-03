@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
-import { FILTER_FIELDS, FILTER_LABEL, type Filters } from "@/lib/fields";
+import { FILTER_FIELDS, FILTER_LABEL, PRESENCE_FIELDS, PRESENCE_LABEL, type Filters } from "@/lib/fields";
 import { EXPORT_LIMIT, facetValues, parseFilters, searchPeople, viewerOf } from "@/lib/people";
 import { sql } from "@/lib/db";
 import { groupQuota } from "@/lib/quotas";
 import FilterMulti from "./filter-multi";
 import PeopleTable from "./people-table";
+import PresenceSelect from "./presence-select";
 
 const PAGE_SIZE = 50;
 
@@ -69,6 +70,9 @@ export default async function SearchPage({
             values={filters[k] ?? []}
             options={facets[k]}
           />
+        ))}
+        {PRESENCE_FIELDS.map((k) => (
+          <PresenceSelect key={`${k}:${filters[k] ?? ""}`} name={k} label={PRESENCE_LABEL[k]} value={filters[k]} />
         ))}
         <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4 lg:justify-end">
           <Link href="/search" className="btn-secondary">Réinitialiser</Link>

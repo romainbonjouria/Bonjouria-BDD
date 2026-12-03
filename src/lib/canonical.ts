@@ -1,6 +1,9 @@
 // Valeurs canoniques des filtres : « Greater Lyon Area », « Lyon, France » et « Lyon » donnent la même entrée « Lyon ».
 import { titleKey } from "./job-families";
-import type { FilterField } from "./fields";
+import type { PersonField } from "./fields";
+
+/** Champ filtrable dont les valeurs peuvent être regroupées. */
+type FacetField = PersonField | "job_family";
 import { SECTORS } from "./sectors";
 
 const CITY_NOISE = new Set([
@@ -130,7 +133,7 @@ function cleanSector(raw: string) {
 }
 
 /** Valeur affichable normalisée d'une valeur brute pour le filtre donné. */
-export function canonicalValue(field: FilterField, raw: string) {
+export function canonicalValue(field: FacetField, raw: string) {
   const v = raw.trim();
   if (field === "city") return cleanCity(v);
   if (field === "country") return cleanCountry(v);
@@ -140,10 +143,10 @@ export function canonicalValue(field: FilterField, raw: string) {
 }
 
 /** Clé de regroupement : deux valeurs de même clé comptent dans la même entrée du filtre. */
-export const canonicalKey = (field: FilterField, raw: string) => titleKey(canonicalValue(field, raw));
+export const canonicalKey = (field: FacetField, raw: string) => titleKey(canonicalValue(field, raw));
 
 /** Regroupe des valeurs brutes (avec effectifs) en entrées canoniques ; l'intitulé est celui de la variante la plus fréquente. */
-export function groupFacet(field: FilterField, rows: { value: string; count: number }[]) {
+export function groupFacet(field: FacetField, rows: { value: string; count: number }[]) {
   const groups = new Map<string, { label: string; best: number; count: number }>();
   for (const r of rows) {
     const label = canonicalValue(field, r.value);

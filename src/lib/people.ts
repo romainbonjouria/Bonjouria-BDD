@@ -2,7 +2,7 @@ import "server-only";
 import { sql } from "./db";
 import { titleKey } from "./job-families";
 import { canonicalKey, groupFacet } from "./canonical";
-import { FILTER_FIELDS, PERSON_KEYS, type FilterField, type Filters, type Person, type PersonField } from "./fields";
+import { FILTER_FIELDS, PERSON_KEYS, PRESENCE_FIELDS, type FilterField, type Filters, type Person, type PersonField } from "./fields";
 
 type SearchParams = Record<string, string | string[] | undefined> | URLSearchParams;
 
@@ -21,6 +21,10 @@ export function parseFilters(params: SearchParams): Filters {
   for (const k of FILTER_FIELDS) {
     const v = getAll(k);
     if (v.length) filters[k] = v;
+  }
+  for (const k of PRESENCE_FIELDS) {
+    const v = getAll(k)[0];
+    if (v === "filled" || v === "empty") filters[k] = v;
   }
   return filters;
 }
@@ -59,7 +63,7 @@ function spaceCondition(f: Filters, v: Viewer) {
 }
 
 /** Champs dont les valeurs sont regroupées (« Greater Lyon Area » et « Lyon » = « Lyon »). */
-const GROUPED: readonly FilterField[] = ["city", "country", "company", "sector", "postal_code"];
+const GROUPED: readonly FilterField[] = ["city", "sector"];
 
 /** Valeurs brutes de la base correspondant aux entrées choisies dans un filtre. */
 async function rawValues(k: FilterField, chosen: string[]) {
@@ -88,6 +92,11 @@ async function conditions(f: Filters, except: FilterField | undefined, viewer: V
     const v = f[k];
     if (!v?.length || k === except) continue;
     conds.push(sql`${sql(k)} IN ${sql(await rawValues(k, v))}`);
+  }
+  // Champ renseigné ou vide (une valeur faite d'espaces compte comme vide)
+  for (const k of PRESENCE_FIELDS) {
+    if (f[k] === "filled") conds.push(sql`coalesce(trim(${sql(k)}), '') <> ''`);
+    else if (f[k] === "empty") conds.push(sql`coalesce(trim(${sql(k)}), '') = ''`);
   }
   return conds;
 }
