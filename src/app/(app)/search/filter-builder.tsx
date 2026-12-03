@@ -108,20 +108,20 @@ export default function FilterBuilder({ initial, suggestions, emailPresenceOnly 
 
   /** Colonne de gauche : « Où », puis le choix ET / OU sur la 2e ligne, rappelé en texte sur les suivantes. */
   function prefix(index: number, conj: Conjunction, setConj: (c: Conjunction) => void) {
-    if (index === 0) return <span className="px-1 text-sm text-slate-500">Où</span>;
+    if (index === 0) return <span className="block px-2 text-sm font-medium text-slate-700">Où</span>;
     if (index === 1)
       return (
         <select
           value={conj}
           onChange={(e) => setConj(e.target.value as Conjunction)}
-          className="w-full rounded-lg border-0 bg-transparent py-1.5 pl-1 pr-6 text-sm text-slate-600 hover:bg-soft/40"
+          className="w-full cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm font-medium text-slate-700 hover:border-brand focus:border-brand focus:outline-none"
           aria-label="Relier les conditions par"
         >
           <option value="and">Et</option>
           <option value="or">Ou</option>
         </select>
       );
-    return <span className="px-1 text-sm text-slate-500">{conj === "and" ? "Et" : "Ou"}</span>;
+    return <span className="block px-2 text-sm font-medium text-slate-700">{conj === "and" ? "Et" : "Ou"}</span>;
   }
 
   function actions(id: string, off: boolean | undefined, toggle: () => void, items: { label: string; run: () => void; danger?: boolean }[]) {
@@ -195,7 +195,7 @@ export default function FilterBuilder({ initial, suggestions, emailPresenceOnly 
     );
   }
 
-  const ROW = "grid grid-cols-[3.5rem_minmax(0,1fr)_minmax(0,11rem)_minmax(0,1fr)_auto] items-center gap-2";
+  const ROW = "grid grid-cols-[5rem_minmax(0,1fr)_minmax(0,11rem)_minmax(0,1fr)_auto] items-center gap-2";
 
   return (
     <div ref={rootRef} className="relative">
@@ -232,7 +232,7 @@ export default function FilterBuilder({ initial, suggestions, emailPresenceOnly 
                 );
               }
               return (
-                <div key={i} className="grid grid-cols-[3.5rem_minmax(0,1fr)] items-start gap-2">
+                <div key={i} className="grid grid-cols-[5rem_minmax(0,1fr)] items-start gap-2">
                   <div className="pt-2">{prefix(i, tree.conj, setTopConj)}</div>
                   <div className={`rounded-xl border border-slate-200 bg-slate-50 p-3 ${item.off ? "opacity-50" : ""}`}>
                     <div className="mb-2 flex items-center justify-between">
