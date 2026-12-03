@@ -44,21 +44,82 @@ export function matchHeader(header: string): PersonField | null {
   return ALIAS_MAP.get(normalizeHeader(header)) ?? null;
 }
 
-// Filtres de recherche disponibles (en plus de la recherche libre "q")
-// job_family est une colonne dérivée (regroupement des postes), absente des CSV et de la fiche
-// Le filtre « Poste » s'appuie sur job_family (postes regroupés par métier), plus lisible que les intitulés bruts
-export const FILTER_FIELDS = ["sector", "city", "job_family"] as const;
-export type FilterField = (typeof FILTER_FIELDS)[number];
-export const FILTER_LABEL: Record<FilterField, string> = { sector: "Secteur", city: "Ville", job_family: "Poste" };
-// Filtres de présence : champ renseigné ou vide
-export const PRESENCE_FIELDS = ["email", "phone"] as const;
-export type PresenceField = (typeof PRESENCE_FIELDS)[number];
-export type Presence = "filled" | "empty";
-export const PRESENCE_LABEL: Record<PresenceField, string> = { email: "Email", phone: "Téléphone" };
-// Chaque filtre accepte plusieurs valeurs (OU entre valeurs d'un même filtre, ET entre filtres)
-// idcc : codes saisis à la main (une fiche correspond si l'un de ses codes IDCC est dans la liste)
-export type Filters = { q?: string; space?: string; idcc?: string[] } & Partial<Record<FilterField, string[]>> &
-  Partial<Record<PresenceField, Presence>>;
+// ---------- Filtres avancés ----------
+// Une liste de conditions « champ / opérateur / valeur » reliées par ET ou OU, avec des groupes de conditions.
+// job_family est une colonne dérivée (regroupement des postes par métier), absente des CSV et de la fiche
+export const FILTER_COLUMNS = [
+  { key: "first_name", label: "Prénom" },
+  { key: "last_name", label: "Nom" },
+  { key: "email", label: "Email" },
+  { key: "phone", label: "Téléphone" },
+  { key: "sector", label: "Secteur" },
+  { key: "city", label: "Ville" },
+  { key: "job_title", label: "Poste" },
+  { key: "job_family", label: "Famille de poste" },
+  { key: "company", label: "Société" },
+  { key: "siren", label: "SIREN" },
+  { key: "siret", label: "SIRET" },
+  { key: "idcc", label: "Code IDCC" },
+  { key: "postal_code", label: "Code postal" },
+  { key: "country", label: "Pays" },
+  { key: "linkedin", label: "LinkedIn" },
+  { key: "notes", label: "Notes" },
+] as const;
+export type FilterColumn = (typeof FILTER_COLUMNS)[number]["key"];
+
+export const FILTER_OPERATORS = [
+  { key: "eq", label: "égal à" },
+  { key: "neq", label: "différent de" },
+  { key: "contains", label: "contient" },
+  { key: "contains_any", label: "contient l'un de" },
+  { key: "not_contains", label: "ne contient pas" },
+  { key: "not_contains_any", label: "ne contient aucun de" },
+  { key: "empty", label: "est vide" },
+  { key: "not_empty", label: "n'est pas vide" },
+] as const;
+export type FilterOperator = (typeof FILTER_OPERATORS)[number]["key"];
+/** Opérateurs qui prennent plusieurs valeurs, séparées par des virgules. */
+export const LIST_OPERATORS: readonly FilterOperator[] = ["contains_any", "not_contains_any"];
+/** Opérateurs sans valeur à saisir. */
+export const NO_VALUE_OPERATORS: readonly FilterOperator[] = ["empty", "not_empty"];
+
+export type Conjunction = "and" | "or";
+export type FilterRule = { field: FilterColumn; op: FilterOperator; value: string; off?: boolean };
+export type FilterGroup = { conj: Conjunction; rules: FilterRule[]; off?: boolean };
+export type FilterItem = FilterRule | FilterGroup;
+export type FilterTree = { conj: Conjunction; items: FilterItem[] };
+
+export const isGroup = (i: FilterItem): i is FilterGroup => "rules" in i;
+
+/** « Directeur, RH » → ["Directeur", "RH"] */
+export function splitList(v: string) {
+  return [...new Set(v.split(/[,;\n]/).map((s) => s.trim()).filter(Boolean))].slice(0, 50);
+}
+
+/** Condition prise en compte : affichée (œil ouvert) et complète. */
+export function ruleActive(r: FilterRule) {
+  if (r.off) return false;
+  if (NO_VALUE_OPERATORS.includes(r.op)) return true;
+  return LIST_OPERATORS.includes(r.op) ? splitList(r.value).length > 0 : r.value.trim() !== "";
+}
+
+/** Nombre de conditions réellement appliquées. */
+export function countActive(tree?: FilterTree) {
+  if (!tree) return 0;
+  let n = 0;
+  for (const i of tree.items) {
+    if (isGroup(i)) {
+      if (!i.off) n += i.rules.filter(ruleActive).length;
+    } else if (ruleActive(i)) n++;
+  }
+  return n;
+}
+
+// Champs dont les valeurs existantes sont proposées pendant la saisie
+export const FACET_FIELDS = ["sector", "city", "job_family"] as const;
+export type FacetField = (typeof FACET_FIELDS)[number];
+
+export type Filters = { q?: string; space?: string; f?: FilterTree };
 
 // Champs saisissables une fois pour tout un fichier importé (appliqués aux lignes où la cellule est vide)
 export const BATCH_FIELDS = ["sector", "city"] as const satisfies readonly PersonField[];

@@ -1,35 +1,71 @@
 import "server-only";
 import { sql } from "./db";
+import type { PendingQuery, Row } from "postgres";
 import { titleKey } from "./job-families";
 import { canonicalKey, groupFacet } from "./canonical";
 import { normalizeCompanyIds } from "./idcc-detect";
-import { FILTER_FIELDS, PERSON_KEYS, PRESENCE_FIELDS, type FilterField, type Filters, type Person, type PersonField } from "./fields";
+import {
+  FACET_FIELDS, FILTER_COLUMNS, FILTER_OPERATORS, LIST_OPERATORS, NO_VALUE_OPERATORS, PERSON_KEYS, isGroup, ruleActive, splitList,
+  type Conjunction, type FacetField, type FilterColumn, type FilterGroup, type FilterRule, type FilterTree, type Filters, type Person, type PersonField,
+} from "./fields";
 
 type SearchParams = Record<string, string | string[] | undefined> | URLSearchParams;
 
+const COLUMN_KEYS = new Set<string>(FILTER_COLUMNS.map((c) => c.key));
+const OPERATOR_KEYS = new Set<string>(FILTER_OPERATORS.map((o) => o.key));
+const MAX_RULES = 40;
+
+/** Filtres avancés transmis en JSON dans l'URL (paramètre « f »), vérifiés champ par champ. */
+function parseTree(raw: string | undefined): FilterTree | undefined {
+  if (!raw) return undefined;
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  let budget = MAX_RULES;
+  const conjOf = (c: unknown): Conjunction => (c === "or" ? "or" : "and");
+  const ruleOf = (r: unknown): FilterRule | null => {
+    if (!r || typeof r !== "object" || budget <= 0) return null;
+    const { field, op, value, off } = r as Record<string, unknown>;
+    if (typeof field !== "string" || !COLUMN_KEYS.has(field) || typeof op !== "string" || !OPERATOR_KEYS.has(op)) return null;
+    budget--;
+    return {
+      field: field as FilterColumn,
+      op: op as FilterRule["op"],
+      value: typeof value === "string" ? value.slice(0, 1000) : "",
+      ...(off === true ? { off: true } : {}),
+    };
+  };
+  if (!data || typeof data !== "object" || !Array.isArray((data as FilterTree).items)) return undefined;
+  const items: FilterTree["items"] = [];
+  for (const it of (data as FilterTree).items.slice(0, MAX_RULES)) {
+    if (it && typeof it === "object" && Array.isArray((it as FilterGroup).rules)) {
+      const g = it as FilterGroup;
+      const rules = g.rules.map(ruleOf).filter((r): r is FilterRule => r !== null);
+      if (rules.length) items.push({ conj: conjOf(g.conj), rules, ...(g.off === true ? { off: true } : {}) });
+    } else {
+      const r = ruleOf(it);
+      if (r) items.push(r);
+    }
+  }
+  return items.length ? { conj: conjOf((data as FilterTree).conj), items } : undefined;
+}
+
 export function parseFilters(params: SearchParams): Filters {
-  const getAll = (k: string) => {
-    const v = params instanceof URLSearchParams ? params.getAll(k) : params[k];
-    const list = Array.isArray(v) ? v : v === undefined ? [] : [v];
-    return [...new Set(list.map((s) => s.trim().slice(0, 500)).filter(Boolean))].slice(0, 200);
+  const first = (k: string) => {
+    const v = params instanceof URLSearchParams ? params.get(k) : params[k];
+    return (Array.isArray(v) ? v[0] : v ?? undefined)?.trim() || undefined;
   };
   const filters: Filters = {};
-  const q = getAll("q")[0];
+  const q = first("q")?.slice(0, 500);
   if (q) filters.q = q;
   // Espace de données (réservé au super admin, ignoré pour les autres) : "shared" ou id de groupe
-  const space = getAll("space")[0];
+  const space = first("space");
   if (space && (space === "shared" || /^\d+$/.test(space))) filters.space = space;
-  for (const k of FILTER_FIELDS) {
-    const v = getAll(k);
-    if (v.length) filters[k] = v;
-  }
-  for (const k of PRESENCE_FIELDS) {
-    const v = getAll(k)[0];
-    if (v === "filled" || v === "empty") filters[k] = v;
-  }
-  // Codes IDCC saisis librement : « 1486, 2216 » ou « 1486 2216 » ; « 44 » vaut « 0044 »
-  const idcc = [...new Set(getAll("idcc").flatMap((s) => s.split(/\D+/)).filter(Boolean).map((c) => c.slice(0, 4).padStart(4, "0")))];
-  if (idcc.length) filters.idcc = idcc.slice(0, 50);
+  const tree = parseTree(first("f")?.slice(0, 20_000));
+  if (tree) filters.f = tree;
   return filters;
 }
 
@@ -67,10 +103,11 @@ function spaceCondition(f: Filters, v: Viewer) {
 }
 
 /** Champs dont les valeurs sont regroupées (« Greater Lyon Area » et « Lyon » = « Lyon »). */
-const GROUPED: readonly FilterField[] = ["city", "sector"];
+const GROUPED: readonly FacetField[] = ["city", "sector"];
+const isGrouped = (k: string): k is "city" | "sector" => (GROUPED as readonly string[]).includes(k);
 
 /** Valeurs brutes de la base correspondant aux entrées choisies dans un filtre. */
-async function rawValues(k: FilterField, chosen: string[]) {
+async function rawValues(k: FacetField, chosen: string[]) {
   if (!GROUPED.includes(k)) return chosen;
   const keys = new Set(chosen.map((v) => canonicalKey(k, v)));
   const all = await sql<{ v: string }[]>`SELECT DISTINCT ${sql(k)} AS v FROM people WHERE ${sql(k)} IS NOT NULL AND ${sql(k)} <> ''`;
@@ -78,8 +115,71 @@ async function rawValues(k: FilterField, chosen: string[]) {
   return [...new Set([...raw, ...chosen])];
 }
 
-/** Conditions SQL des filtres ; `except` permet d'ignorer un champ (calcul des facettes). */
-async function conditions(f: Filters, except: FilterField | undefined, viewer: Viewer) {
+type Fragment = PendingQuery<Row[]>;
+
+/** Une condition en SQL (null si elle ne filtre rien). `raw` : variantes en base des villes / secteurs choisis. */
+function ruleSql(r: FilterRule, raw: Map<FilterRule, string[]>, viewer: Viewer): Fragment | null {
+  if (!ruleActive(r)) return null;
+  // Sans accès aux emails, on peut seulement savoir si l'email est renseigné ou non
+  if (viewer.noEmail && r.field === "email" && !NO_VALUE_OPERATORS.includes(r.op)) return null;
+  const txt = sql`coalesce(${sql(r.field)}, '')`;
+  switch (r.op) {
+    // Une valeur faite d'espaces compte comme vide
+    case "empty":
+      return sql`trim(${txt}) = ''`;
+    case "not_empty":
+      return sql`trim(${txt}) <> ''`;
+    case "eq":
+    case "neq": {
+      const v = r.value.trim();
+      let match: Fragment;
+      if (r.field === "idcc") {
+        // Une fiche peut avoir plusieurs IDCC (« 1486, 2216 ») ; « 44 » vaut « 0044 »
+        const codes = [...new Set(v.split(/\D+/).filter(Boolean).map((c) => c.slice(0, 4).padStart(4, "0")))];
+        if (!codes.length) return null;
+        match = sql`string_to_array(replace(${txt}, ' ', ''), ',') && ${codes}::text[]`;
+      } else if (raw.has(r)) {
+        match = sql`${txt} IN ${sql(raw.get(r)!)}`;
+      } else {
+        match = sql`lower(unaccent(trim(${txt}))) = lower(unaccent(${v}))`;
+      }
+      return r.op === "neq" ? sql`NOT (${match})` : match;
+    }
+    default: {
+      const values = LIST_OPERATORS.includes(r.op) ? splitList(r.value) : [r.value.trim()];
+      const match = sql`EXISTS (SELECT 1 FROM unnest(${values.map(contains)}::text[]) AS p(x) WHERE unaccent(${txt}) ILIKE unaccent(p.x))`;
+      return r.op.startsWith("not_") ? sql`NOT ${match}` : match;
+    }
+  }
+}
+
+function joinSql(parts: Fragment[], conj: Conjunction): Fragment | null {
+  if (!parts.length) return null;
+  return sql`(${parts.reduce((acc, c) => (conj === "or" ? sql`${acc} OR ${c}` : sql`${acc} AND ${c}`))})`;
+}
+
+/** Les filtres avancés en une condition SQL (null si aucune condition active). Renvoie un tableau : un fragment n'est pas « await-able ». */
+async function treeSql(tree: FilterTree | undefined, viewer: Viewer): Promise<Fragment[]> {
+  if (!tree) return [];
+  const rules = tree.items.flatMap((i) => (isGroup(i) ? (i.off ? [] : i.rules) : [i])).filter(ruleActive);
+  // « Ville égale à Lyon » retrouve aussi « Greater Lyon Area » : variantes cherchées avant de construire le SQL
+  const raw = new Map<FilterRule, string[]>();
+  for (const r of rules) {
+    if ((r.op === "eq" || r.op === "neq") && isGrouped(r.field)) raw.set(r, await rawValues(r.field, [r.value.trim()]));
+  }
+  const parts: Fragment[] = [];
+  for (const i of tree.items) {
+    const part = isGroup(i)
+      ? i.off ? null : joinSql(i.rules.map((r) => ruleSql(r, raw, viewer)).filter((p): p is Fragment => p !== null), i.conj)
+      : ruleSql(i, raw, viewer);
+    if (part) parts.push(part);
+  }
+  const all = joinSql(parts, tree.conj);
+  return all ? [all] : [];
+}
+
+/** Conditions SQL des filtres. */
+async function conditions(f: Filters, viewer: Viewer) {
   const conds = [];
   const space = spaceCondition(f, viewer);
   if (space) conds.push(space);
@@ -91,21 +191,7 @@ async function conditions(f: Filters, except: FilterField | undefined, viewer: V
       : sql`concat_ws(' ', first_name, last_name, email, company, last_name, first_name)`;
     conds.push(sql`unaccent(${text}) ILIKE unaccent(${p})`);
   }
-  // Les filtres viennent de menus déroulants alimentés par la base : correspondance exacte sur les valeurs regroupées
-  for (const k of FILTER_FIELDS) {
-    const v = f[k];
-    if (!v?.length || k === except) continue;
-    conds.push(sql`${sql(k)} IN ${sql(await rawValues(k, v))}`);
-  }
-  // Une fiche peut avoir plusieurs IDCC (« 1486, 2216 ») : correspondance si l'un d'eux est demandé
-  if (f.idcc?.length) {
-    conds.push(sql`string_to_array(replace(coalesce(idcc, ''), ' ', ''), ',') && ${f.idcc}::text[]`);
-  }
-  // Champ renseigné ou vide (une valeur faite d'espaces compte comme vide)
-  for (const k of PRESENCE_FIELDS) {
-    if (f[k] === "filled") conds.push(sql`coalesce(trim(${sql(k)}), '') <> ''`);
-    else if (f[k] === "empty") conds.push(sql`coalesce(trim(${sql(k)}), '') = ''`);
-  }
+  conds.push(...(await treeSql(f.f, viewer)));
   return conds;
 }
 
@@ -116,7 +202,7 @@ function whereOf(conds: Awaited<ReturnType<typeof conditions>>) {
 
 // Fragment SQL (thenable) : à ne pas renvoyer depuis une fonction async, il serait exécuté par le await
 async function whereParts(f: Filters, viewer: Viewer) {
-  return await conditions(f, undefined, viewer);
+  return await conditions(f, viewer);
 }
 
 /** Retire les emails des fiches pour un utilisateur sans droit de les voir. */
@@ -125,17 +211,15 @@ function maskEmails<T extends { email: string | null }>(rows: T[], hide: boolean
   return rows;
 }
 
-export type Facets = Record<FilterField, { value: string; count: number }[]>;
+export type Facets = Record<FacetField, { value: string; count: number }[]>;
 const FACET_LIMIT = 2000;
 
-/**
- * Valeurs disponibles pour chaque menu déroulant, avec leur nombre de fiches,
- * en tenant compte des autres filtres actifs (mais pas de celui du menu lui-même).
- */
+/** Valeurs existantes des champs proposés à la saisie (dans l'espace visible), avec leur nombre de fiches. */
 export async function facetValues(f: Filters, viewer: Viewer): Promise<Facets> {
   const lists = await Promise.all(
-    FILTER_FIELDS.map(async (k) => {
-      const conds = [...(await conditions(f, k, viewer)), sql`${sql(k)} IS NOT NULL`, sql`${sql(k)} <> ''`];
+    FACET_FIELDS.map(async (k) => {
+      const space = spaceCondition(f, viewer);
+      const conds = [...(space ? [space] : []), sql`${sql(k)} IS NOT NULL`, sql`${sql(k)} <> ''`];
       const rows = await sql<{ value: string; count: number }[]>`
         SELECT ${sql(k)} AS value, count(*)::int AS count FROM people ${whereOf(conds)}
         GROUP BY 1 ORDER BY 1`;
@@ -144,7 +228,7 @@ export async function facetValues(f: Filters, viewer: Viewer): Promise<Facets> {
       return list.slice(0, FACET_LIMIT);
     }),
   );
-  return Object.fromEntries(FILTER_FIELDS.map((k, i) => [k, lists[i]])) as Facets;
+  return Object.fromEntries(FACET_FIELDS.map((k, i) => [k, lists[i]])) as Facets;
 }
 
 const ORDER = sql`ORDER BY last_name NULLS LAST, first_name NULLS LAST, id`;

@@ -1,20 +1,18 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
-import { FILTER_FIELDS, FILTER_LABEL, PRESENCE_FIELDS, PRESENCE_LABEL, type Filters } from "@/lib/fields";
+import { FACET_FIELDS, countActive, type Filters } from "@/lib/fields";
 import { EXPORT_LIMIT, facetValues, parseFilters, searchPeople, viewerOf } from "@/lib/people";
 import { sql } from "@/lib/db";
 import { groupQuota } from "@/lib/quotas";
-import FilterMulti from "./filter-multi";
+import FilterBuilder from "./filter-builder";
 import PeopleTable from "./people-table";
-import PresenceSelect from "./presence-select";
 
 const PAGE_SIZE = 50;
 
 function toQuery(filters: Filters, extra: Record<string, string> = {}) {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(filters)) {
-    if (Array.isArray(v)) for (const x of v) p.append(k, x);
-    else if (v) p.set(k, v);
+    if (v) p.set(k, typeof v === "string" ? v : JSON.stringify(v));
   }
   for (const [k, v] of Object.entries(extra)) p.set(k, v);
   return p.toString();
@@ -40,15 +38,21 @@ export default async function SearchPage({
   const quotaLeft = quota?.maxExportsMonth != null ? Math.max(0, quota.maxExportsMonth - quota.exportedThisMonth) : null;
 
   const [{ total, rows }, facets] = await Promise.all([searchPeople(filters, page, PAGE_SIZE, viewer), facetValues(filters, viewer)]);
-  // On masque les filtres sans aucune valeur en base (ex. colonnes absentes des CSV importés)
-  const visibleFilters = FILTER_FIELDS.filter((k) => facets[k].length > 0 || filters[k]);
+  const suggestions = Object.fromEntries(FACET_FIELDS.map((k) => [k, facets[k].map((o) => o.value)]));
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const hasFilters = Object.keys(filters).length > 0;
+  // Des conditions désactivées (œil fermé) ou incomplètes ne comptent pas comme un filtre
+  const hasFilters = Boolean(filters.q || filters.space || countActive(filters.f) > 0);
 
   return (
     <div className="space-y-5">
-      <form className="card grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" method="get">
-        <div className="sm:col-span-2 lg:col-span-4">
+      <form className="card flex flex-wrap items-end gap-3" method="get">
+        <FilterBuilder
+          key={JSON.stringify(filters.f ?? null)}
+          initial={filters.f}
+          suggestions={suggestions}
+          emailPresenceOnly={user.hide_emails}
+        />
+        <div className="min-w-56 flex-1">
           <label className="label" htmlFor="q">Recherche libre (nom, prénom, email, société)</label>
           <input id="q" name="q" defaultValue={filters.q} className="input" placeholder="ex. Dupont" />
         </div>
@@ -62,30 +66,7 @@ export default async function SearchPage({
             </select>
           </div>
         )}
-        {visibleFilters.map((k) => (
-          <FilterMulti
-            key={`${k}:${(filters[k] ?? []).join("|")}`}
-            name={k}
-            label={FILTER_LABEL[k]}
-            values={filters[k] ?? []}
-            options={facets[k]}
-          />
-        ))}
-        <div>
-          <label className="label" htmlFor="idcc">Code IDCC</label>
-          <input
-            id="idcc"
-            name="idcc"
-            defaultValue={filters.idcc?.join(", ")}
-            inputMode="numeric"
-            className={`input ${filters.idcc ? "border-brand bg-indigo-50" : ""}`}
-            placeholder="ex. 1486 ou 1486, 2216"
-          />
-        </div>
-        {PRESENCE_FIELDS.map((k) => (
-          <PresenceSelect key={`${k}:${filters[k] ?? ""}`} name={k} label={PRESENCE_LABEL[k]} value={filters[k]} />
-        ))}
-        <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4 lg:justify-end">
+        <div className="flex gap-2">
           <Link href="/search" className="btn-secondary">Réinitialiser</Link>
           <button className="btn-primary">Rechercher</button>
         </div>
