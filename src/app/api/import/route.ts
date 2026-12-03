@@ -1,5 +1,6 @@
 import { getCurrentUser } from "@/lib/auth";
 import { classifyTitles, refreshJobFamilies } from "@/lib/job-detect";
+import { detectIdcc, normalizeCompanyIds } from "@/lib/idcc-detect";
 import { upsertPeople, type ImportRow } from "@/lib/people";
 import { companyKey, detectSectors, emailDomain } from "@/lib/sector-detect";
 
@@ -57,6 +58,32 @@ export async function POST(req: Request) {
     }
   }
 
+  // Convention collective : cherchée automatiquement dès qu'une ligne a un SIRET ou un SIREN
+  // (une valeur d'IDCC présente dans le fichier est conservée)
+  const idcc = { trouve: 0, introuvable: 0 };
+  const idccTargets = rows
+    .filter((r) => !str(r.idcc))
+    .map((r) => ({ row: r, ids: normalizeCompanyIds(r) }))
+    .filter((t): t is { row: ImportRow; ids: { siren: string; siret: string | null } } => t.ids.siren !== null);
+  if (idccTargets.length) {
+    try {
+      const codes = await detectIdcc(idccTargets.map((t) => t.ids));
+      for (const t of idccTargets) {
+        const code = codes.get(t.ids);
+        if (code) {
+          t.row.idcc = code;
+          idcc.trouve++;
+        } else {
+          idcc.introuvable++;
+        }
+      }
+    } catch (err) {
+      // La recherche d'IDCC ne doit jamais bloquer l'import
+      console.error("Recherche IDCC en échec", err);
+      idcc.introuvable += idccTargets.length;
+    }
+  }
+
   try {
     const result = await upsertPeople(rows, ownerGroupId);
     // Familles de métiers : ne doit jamais bloquer l'import (rattrapable depuis « Familles de métiers »)
@@ -66,7 +93,7 @@ export async function POST(req: Request) {
     } catch (err) {
       console.error("Classement des postes en échec", err);
     }
-    return Response.json({ ...result, detected });
+    return Response.json({ ...result, detected, idcc });
   } catch (err) {
     console.error("Import error", err);
     return Response.json({ error: "Erreur base de données : " + (err as Error).message }, { status: 500 });

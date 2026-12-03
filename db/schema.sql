@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS people (
   email       TEXT UNIQUE,          -- stocké en minuscules, sert de clé de dédoublonnage
   phone       TEXT,
   company     TEXT,
+  siren       TEXT,                 -- 9 chiffres
+  siret       TEXT,                 -- 14 chiffres
+  idcc        TEXT,                 -- convention collective, déduite du SIRET / SIREN
   job_title   TEXT,
   sector      TEXT,
   city        TEXT,

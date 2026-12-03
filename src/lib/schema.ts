@@ -81,6 +81,11 @@ async function migrate() {
   // L'ancienne unicité globale sur l'email empêcherait le même email dans deux espaces
   await sql`ALTER TABLE people DROP CONSTRAINT IF EXISTS people_email_key`;
 
+  // Identifiants de l'entreprise et convention collective (IDCC, déduit du SIRET / SIREN)
+  await sql`ALTER TABLE people ADD COLUMN IF NOT EXISTS siren TEXT`;
+  await sql`ALTER TABLE people ADD COLUMN IF NOT EXISTS siret TEXT`;
+  await sql`ALTER TABLE people ADD COLUMN IF NOT EXISTS idcc TEXT`;
+
   // Rôles : super_admin / admin / user
   const constraints = await sql<{ conname: string; def: string }[]>`
     SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint

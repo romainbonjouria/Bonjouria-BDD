@@ -34,6 +34,7 @@ export default function PersonForm({ person, groups = [] }: { person: Person | n
                   name={f.key}
                   type={f.key === "email" ? "email" : "text"}
                   defaultValue={person?.[f.key] ?? ""}
+                  placeholder={f.key === "idcc" ? "Trouvé automatiquement grâce au SIRET / SIREN" : undefined}
                   className="input"
                 />
               )}

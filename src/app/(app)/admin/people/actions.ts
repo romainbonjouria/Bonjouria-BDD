@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireSuperAdmin } from "@/lib/auth";
 import { sql } from "@/lib/db";
+import { detectIdcc, normalizeCompanyIds } from "@/lib/idcc-detect";
 import { classifyTitles, refreshJobFamilies } from "@/lib/job-detect";
 import { PERSON_KEYS, type PersonField } from "@/lib/fields";
 import { deletePeopleByIds, deletePeopleMatching, parseFilters } from "@/lib/people";
@@ -41,6 +42,23 @@ export async function savePerson(_prev: PersonActionResult, fd: FormData): Promi
   if (values.email) values.email = values.email.toLowerCase();
   if (!values.first_name && !values.last_name && !values.email && !values.company) {
     return { error: "Renseignez au moins un nom, un prénom, un email ou une société." };
+  }
+
+  // SIREN / SIRET nettoyés, puis IDCC recherché si l'entreprise a changé ou si l'IDCC est vide
+  const ids = normalizeCompanyIds(values);
+  if (ids.siret) values.siret = ids.siret;
+  if (ids.siren) values.siren = ids.siren;
+  if (ids.siren) {
+    const [before] = id ? await sql<{ siren: string | null; siret: string | null }[]>`SELECT siren, siret FROM people WHERE id = ${id}` : [];
+    const companyChanged = !before || before.siren !== values.siren || before.siret !== values.siret;
+    if (!values.idcc || companyChanged) {
+      try {
+        const code = (await detectIdcc([{ siren: ids.siren, siret: ids.siret }])).get({ siren: ids.siren, siret: ids.siret });
+        if (code) values.idcc = code;
+      } catch (err) {
+        console.error("Recherche IDCC en échec", err);
+      }
+    }
   }
 
   try {

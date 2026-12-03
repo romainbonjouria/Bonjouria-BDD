@@ -2,6 +2,7 @@ import "server-only";
 import { sql } from "./db";
 import { titleKey } from "./job-families";
 import { canonicalKey, groupFacet } from "./canonical";
+import { normalizeCompanyIds } from "./idcc-detect";
 import { FILTER_FIELDS, PERSON_KEYS, PRESENCE_FIELDS, type FilterField, type Filters, type Person, type PersonField } from "./fields";
 
 type SearchParams = Record<string, string | string[] | undefined> | URLSearchParams;
@@ -203,6 +204,10 @@ function clean(raw: ImportRow): CleanRow | null {
     row[k] = v === "" ? null : v;
   }
   if (row.email) row.email = row.email.toLowerCase();
+  // SIREN / SIRET sans espaces ni points (une valeur non reconnue est gardée telle quelle)
+  const ids = normalizeCompanyIds(row);
+  if (ids.siret) row.siret = ids.siret;
+  if (ids.siren) row.siren = ids.siren;
   // Une ligne sans nom, prénom, email ni société est inexploitable
   if (!row.first_name && !row.last_name && !row.email && !row.company) return null;
   return row;

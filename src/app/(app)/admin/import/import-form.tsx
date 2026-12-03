@@ -32,7 +32,7 @@ async function sendChunk(body: string) {
 
 type Parsed = { fileName: string; headers: string[]; rows: Record<string, string>[] };
 type Detected = { registre: number; ia: number; cache: number; introuvable: number };
-type Report = { created: number; updated: number; skipped: number; duplicates: number; errors: string[]; detected: Detected | null };
+type Report = { created: number; updated: number; skipped: number; duplicates: number; errors: string[]; detected: Detected | null; idcc: { trouve: number; introuvable: number } | null };
 
 /** Excel (Windows) enregistre souvent en Windows-1252 : on essaie UTF-8 puis on bascule. */
 async function readText(file: File) {
@@ -108,10 +108,13 @@ export default function ImportForm({
     });
 
     const detect = detectSector && !batch.sector.trim() && mappedFields.has("company");
-    const chunkSize = detect ? CHUNK_SIZE_DETECT : CHUNK_SIZE;
+    // L'IDCC est cherché dans l'annuaire officiel pour chaque SIRET / SIREN : lots réduits aussi
+    const withIds = mappedFields.has("siren") || mappedFields.has("siret");
+    const chunkSize = detect || withIds ? CHUNK_SIZE_DETECT : CHUNK_SIZE;
     const total: Report = {
       created: 0, updated: 0, skipped: 0, duplicates: 0, errors: [],
       detected: detect ? { registre: 0, ia: 0, cache: 0, introuvable: 0 } : null,
+      idcc: withIds ? { trouve: 0, introuvable: 0 } : null,
     };
     setReport(null);
     setProgress({ done: 0, total: rows.length });
@@ -126,6 +129,10 @@ export default function ImportForm({
         total.updated += data.updated;
         total.skipped += data.skipped;
         total.duplicates += data.duplicates ?? 0;
+        if (total.idcc && data.idcc) {
+          total.idcc.trouve += data.idcc.trouve ?? 0;
+          total.idcc.introuvable += data.idcc.introuvable ?? 0;
+        }
         if (total.detected && data.detected) {
           for (const k of Object.keys(total.detected) as (keyof Detected)[]) total.detected[k] += data.detected[k] ?? 0;
         }
@@ -292,6 +299,12 @@ export default function ImportForm({
               Secteurs détectés : <strong>{report.detected.registre + report.detected.ia + report.detected.cache}</strong>{" "}
               (registre : {report.detected.registre}, IA : {report.detected.ia}, déjà connus : {report.detected.cache}) —{" "}
               <strong>{report.detected.introuvable}</strong> ligne(s) sans secteur trouvé.
+            </p>
+          )}
+          {report.idcc && (
+            <p>
+              Conventions collectives (IDCC) trouvées grâce au SIRET / SIREN : <strong>{report.idcc.trouve}</strong> —{" "}
+              <strong>{report.idcc.introuvable}</strong> ligne(s) sans IDCC publié.
             </p>
           )}
           {report.errors.map((e) => <p key={e}>{e}</p>)}
