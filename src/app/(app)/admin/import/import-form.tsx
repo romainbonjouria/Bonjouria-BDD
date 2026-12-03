@@ -6,8 +6,29 @@ import { BATCH_FIELDS, FIELD_LABEL, matchHeader, PERSON_FIELDS, type BatchField,
 import { SECTORS } from "@/lib/sectors";
 
 const CHUNK_SIZE = 500;
-// Lots plus petits quand la détection de secteur est active (appels au registre + IA)
-const CHUNK_SIZE_DETECT = 100;
+// Lots plus petits quand la détection de secteur est active (appels au registre + IA) :
+// chaque lot doit tenir dans la limite de 60 s du serveur
+const CHUNK_SIZE_DETECT = 25;
+// Nouvelles tentatives pour un lot en échec (délai dépassé, erreur réseau…) : l'import ne crée pas de doublon
+const MAX_ATTEMPTS = 3;
+
+async function sendChunk(body: string) {
+  let lastError: Error | null = null;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      const res = await fetch("/api/import", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) return data;
+      lastError = new Error(data.error ?? `Erreur ${res.status}`);
+      // Lot refusé (droits, format) : inutile de réessayer
+      if (res.status === 400 || res.status === 403) break;
+    } catch (e) {
+      lastError = e as Error;
+    }
+    if (attempt < MAX_ATTEMPTS) await new Promise((r) => setTimeout(r, 2000 * attempt));
+  }
+  throw lastError ?? new Error("Erreur inconnue");
+}
 
 type Parsed = { fileName: string; headers: string[]; rows: Record<string, string>[] };
 type Detected = { registre: number; ia: number; cache: number; introuvable: number };
@@ -98,13 +119,9 @@ export default function ImportForm({
     for (let i = 0; i < rows.length; i += chunkSize) {
       const chunk = rows.slice(i, i + chunkSize);
       try {
-        const res = await fetch("/api/import", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ rows: chunk, detectSector: detect, groupId: destination ? Number(destination) : null }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error ?? `Erreur ${res.status}`);
+        const data = await sendChunk(
+          JSON.stringify({ rows: chunk, detectSector: detect, groupId: destination ? Number(destination) : null }),
+        );
         total.created += data.created;
         total.updated += data.updated;
         total.skipped += data.skipped;
