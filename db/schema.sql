@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS people (
   job_title   TEXT,
   sector      TEXT,
   city        TEXT,
+  region      TEXT,
   postal_code TEXT,
   country     TEXT,
   linkedin    TEXT,

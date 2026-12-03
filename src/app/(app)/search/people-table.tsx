@@ -3,10 +3,29 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
-import type { Person } from "@/lib/fields";
+import type { Person, PersonField } from "@/lib/fields";
 import { bulkDeletePeople } from "../admin/people/actions";
 
 const CONFIRM_WORD_THRESHOLD = 100;
+
+/** Colonnes qui défilent vers la droite (Prénom, Nom et Email restent fixes à gauche). */
+const COLUMNS: { key: PersonField; label: string; width: string }[] = [
+  { key: "phone", label: "Téléphone", width: "max-w-44" },
+  { key: "job_title", label: "Poste", width: "max-w-72" },
+  { key: "company", label: "Société", width: "max-w-60" },
+  { key: "sector", label: "Secteur", width: "max-w-64" },
+  { key: "city", label: "Ville", width: "max-w-48" },
+  { key: "postal_code", label: "Code postal", width: "max-w-32" },
+  { key: "region", label: "Région", width: "max-w-52" },
+  { key: "country", label: "Pays", width: "max-w-40" },
+  { key: "idcc", label: "IDCC", width: "max-w-32" },
+  { key: "siren", label: "SIREN", width: "max-w-32" },
+  { key: "siret", label: "SIRET", width: "max-w-40" },
+];
+
+/** Bord ombré à droite de la dernière colonne fixe. */
+const EDGE = "shadow-[6px_0_6px_-6px_rgba(15,23,42,0.25)]";
+const W = { check: "w-4", first: "w-26 truncate", last: "w-30 truncate", email: "w-52 truncate" };
 
 type Props = {
   rows: Person[];
@@ -20,6 +39,11 @@ type Props = {
 };
 
 export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilters, hideEmails }: Props) {
+  // Colonnes fixes empilées à gauche. Largeurs (marges comprises) : case à cocher 2.5rem, prénom 8rem, nom 9rem, email 16rem.
+  // Les largeurs sont portées par un bloc intérieur (W) : une cellule de tableau ignore max-width.
+  const sticky = isAdmin
+    ? { check: "sticky left-0 z-10", first: "sticky left-10 z-10", last: "sticky left-42 z-10", email: "sticky left-78 z-10" }
+    : { check: "", first: "sticky left-0 z-10", last: "sticky left-32 z-10", email: "sticky left-68 z-10" };
   const router = useRouter();
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [allMatching, setAllMatching] = useState(false);
@@ -119,64 +143,62 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
       )}
 
       <div className="overflow-x-auto rounded-2xl bg-white shadow-soft">
-        <table className="w-full table-fixed text-sm">
-          <colgroup>
-            {isAdmin && <col className="w-10" />}
-            <col className="w-[10%]" />
-            <col className="w-[11%]" />
-            <col className="w-[18%]" />
-            <col className="w-[11%]" />
-            <col className="w-[13%]" />
-            <col className="w-[11%]" />
-            <col className="w-[14%]" />
-            <col className="w-24" />
-          </colgroup>
-          <thead className="bg-soft/50 text-left text-xs font-semibold uppercase tracking-wide text-brand-dark">
-            <tr>
+        <table className="w-max min-w-full text-sm">
+          <thead className="text-left text-xs font-semibold uppercase tracking-wide text-brand-dark">
+            <tr className="bg-[#f9eae8]">
               {isAdmin && (
-                <th className="px-3 py-3">
-                  <input
-                    type="checkbox"
-                    aria-label="Tout sélectionner sur la page"
-                    checked={pageAllSelected}
-                    onChange={togglePage}
-                    disabled={rows.length === 0}
-                  />
+                <th className={`${sticky.check} bg-inherit px-3 py-3`}>
+                  <div className={W.check}>
+                    <input
+                      type="checkbox"
+                      aria-label="Tout sélectionner sur la page"
+                      checked={pageAllSelected}
+                      onChange={togglePage}
+                      disabled={rows.length === 0}
+                    />
+                  </div>
                 </th>
               )}
-              {["Prénom", "Nom", "Email", "Téléphone", "Secteur", "Ville", "Poste", "LinkedIn"].map((h, i) => (
-                <th key={i} className="px-3 py-3">{h}</th>
+              <th className={`${sticky.first} bg-inherit px-3 py-3`}><div className={W.first}>Prénom</div></th>
+              <th className={`${sticky.last} bg-inherit px-3 py-3`}><div className={W.last}>Nom</div></th>
+              <th className={`${sticky.email} ${EDGE} bg-inherit px-3 py-3`}><div className={W.email}>Email</div></th>
+              {COLUMNS.map((c) => (
+                <th key={c.label} className="whitespace-nowrap px-3 py-3">{c.label}</th>
               ))}
+              <th className="whitespace-nowrap px-3 py-3">LinkedIn</th>
+              {isAdmin && <th className="px-3 py-3" />}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 align-top">
             {rows.map((p) => (
-              <tr key={p.id} className={selected.has(p.id) || allMatching ? "bg-indigo-50" : "hover:bg-slate-50"}>
+              <tr key={p.id} className={selected.has(p.id) || allMatching ? "bg-indigo-50" : "bg-white hover:bg-slate-50"}>
                 {isAdmin && (
-                  <td className="break-words px-3 py-3">
-                    <input
-                      type="checkbox"
-                      aria-label="Sélectionner"
-                      checked={allMatching || selected.has(p.id)}
-                      onChange={() => toggle(p.id)}
-                    />
+                  <td className={`${sticky.check} bg-inherit px-3 py-3`}>
+                    <div className={W.check}>
+                      <input
+                        type="checkbox"
+                        aria-label="Sélectionner"
+                        checked={allMatching || selected.has(p.id)}
+                        onChange={() => toggle(p.id)}
+                      />
+                    </div>
                   </td>
                 )}
-                <td className="break-words px-3 py-3 font-medium">{p.first_name}</td>
-                <td className="break-words px-3 py-3 font-medium">{p.last_name}</td>
-                <td className="break-all px-3 py-3">
-                  {hideEmails ? <span className="text-slate-400">Masqué</span> : p.email && <a href={`mailto:${p.email}`} className="text-indigo-600 hover:underline">{p.email}</a>}
+                <td className={`${sticky.first} bg-inherit px-3 py-3 font-medium`}><div className={W.first} title={p.first_name ?? undefined}>{p.first_name}</div></td>
+                <td className={`${sticky.last} bg-inherit px-3 py-3 font-medium`}><div className={W.last} title={p.last_name ?? undefined}>{p.last_name}</div></td>
+                <td className={`${sticky.email} ${EDGE} bg-inherit px-3 py-3`}>
+                  <div className={W.email} title={hideEmails ? undefined : p.email ?? undefined}>
+                    {hideEmails ? <span className="text-slate-400">Masqué</span> : p.email && <a href={`mailto:${p.email}`} className="text-indigo-600 hover:underline">{p.email}</a>}
+                  </div>
                 </td>
-                <td className="break-words px-3 py-3">{p.phone}</td>
-                <td className="break-words px-3 py-3">{p.sector}</td>
-                <td className="break-words px-3 py-3">
-                  {p.city}
-                  {p.postal_code && <span className="text-slate-400"> ({p.postal_code})</span>}
-                </td>
-                <td className="break-words px-3 py-3">{p.job_title}</td>
-                <td className="px-3 py-3 text-right text-xs leading-6">
+                {COLUMNS.map((c) => (
+                  <td key={c.label} className="whitespace-nowrap px-3 py-3">
+                    <div className={`${c.width} truncate`} title={p[c.key] ?? undefined}>{p[c.key]}</div>
+                  </td>
+                ))}
+                <td className="whitespace-nowrap px-3 py-3 text-xs leading-6">
                   {p.linkedin && /^https?:\/\//i.test(p.linkedin) && (
-                    <span className="flex items-center justify-end gap-2">
+                    <span className="flex items-center gap-2">
                       <a href={p.linkedin} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">
                         LinkedIn
                       </a>
@@ -191,15 +213,19 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
                       </button>
                     </span>
                   )}
-                  {isAdmin && (
-                    <Link href={`/admin/people/${p.id}`} className="text-slate-500 hover:text-slate-900">Modifier</Link>
-                  )}
                 </td>
+                {isAdmin && (
+                  <td className="whitespace-nowrap px-3 py-3 text-xs leading-6">
+                    <Link href={`/admin/people/${p.id}`} className="text-slate-500 hover:text-slate-900">Modifier</Link>
+                  </td>
+                )}
               </tr>
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={isAdmin ? 9 : 8} className="px-3 py-10 text-center text-slate-500">Aucun résultat.</td>
+                <td colSpan={COLUMNS.length + (isAdmin ? 6 : 4)} className="px-3 py-10 text-left text-slate-500">
+                  <span className="sticky left-3">Aucun résultat.</span>
+                </td>
               </tr>
             )}
           </tbody>

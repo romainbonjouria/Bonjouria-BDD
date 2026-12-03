@@ -13,6 +13,7 @@ export const PERSON_FIELDS = [
   { key: "job_title", label: "Poste", aliases: ["poste", "fonction", "titre", "job title", "title", "position", "intitule de poste", "job", "current title", "headline", "role"] },
   { key: "sector", label: "Secteur d'activité", aliases: ["secteur", "secteur d activite", "secteur activite", "activite", "industry", "industrie", "domaine", "domaine d activite", "sector", "company industry"] },
   { key: "city", label: "Ville", aliases: ["ville", "city", "commune", "localite", "town", "location city", "company city"] },
+  { key: "region", label: "Région", aliases: ["region", "regions", "region administrative", "state", "province", "location region", "company region", "location state", "company state"] },
   { key: "postal_code", label: "Code postal", aliases: ["code postal", "cp", "postal code", "zip", "zip code", "codepostal", "postcode", "post code", "postal"] },
   { key: "country", label: "Pays", aliases: ["pays", "country", "company country", "location country"] },
   { key: "linkedin", label: "LinkedIn", aliases: ["linkedin", "profil linkedin", "linkedin url", "url linkedin", "linkedin profile", "linkedin profile url", "person linkedin url", "profile url", "linkedin link", "lien linkedin"] },
@@ -54,6 +55,7 @@ export const FILTER_COLUMNS = [
   { key: "phone", label: "Téléphone" },
   { key: "sector", label: "Secteur" },
   { key: "city", label: "Ville" },
+  { key: "region", label: "Région" },
   { key: "job_title", label: "Poste" },
   { key: "job_family", label: "Famille de poste" },
   { key: "company", label: "Société" },
@@ -116,7 +118,7 @@ export function countActive(tree?: FilterTree) {
 }
 
 // Champs dont les valeurs existantes sont proposées pendant la saisie
-export const FACET_FIELDS = ["sector", "city", "job_family"] as const;
+export const FACET_FIELDS = ["sector", "city", "region", "job_family"] as const;
 export type FacetField = (typeof FACET_FIELDS)[number];
 
 export type Filters = { q?: string; space?: string; f?: FilterTree };
