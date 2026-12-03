@@ -122,13 +122,13 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
         <table className="w-full table-fixed text-sm">
           <colgroup>
             {isAdmin && <col className="w-10" />}
-            <col className="w-[14%]" />
-            <col className="w-[15%]" />
-            <col className="w-[15%]" />
-            <col className="w-[13%]" />
+            <col className="w-[10%]" />
             <col className="w-[11%]" />
             <col className="w-[18%]" />
-            <col className="w-[10%]" />
+            <col className="w-[11%]" />
+            <col className="w-[13%]" />
+            <col className="w-[11%]" />
+            <col className="w-[14%]" />
             <col className="w-24" />
           </colgroup>
           <thead className="bg-soft/50 text-left text-xs font-semibold uppercase tracking-wide text-brand-dark">
@@ -144,7 +144,7 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
                   />
                 </th>
               )}
-              {["Nom", "Société", "Poste", "Secteur", "Ville", "Email", "Téléphone", ""].map((h, i) => (
+              {["Prénom", "Nom", "Email", "Téléphone", "Secteur", "Ville", "Poste", "LinkedIn"].map((h, i) => (
                 <th key={i} className="px-3 py-3">{h}</th>
               ))}
             </tr>
@@ -162,20 +162,18 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
                     />
                   </td>
                 )}
-                <td className="break-words px-3 py-3 font-medium">
-                  {[p.first_name, p.last_name].filter(Boolean).join(" ") || "—"}
+                <td className="break-words px-3 py-3 font-medium">{p.first_name}</td>
+                <td className="break-words px-3 py-3 font-medium">{p.last_name}</td>
+                <td className="break-all px-3 py-3">
+                  {hideEmails ? <span className="text-slate-400">Masqué</span> : p.email && <a href={`mailto:${p.email}`} className="text-indigo-600 hover:underline">{p.email}</a>}
                 </td>
-                <td className="break-words px-3 py-3">{p.company}</td>
-                <td className="break-words px-3 py-3">{p.job_title}</td>
+                <td className="break-words px-3 py-3">{p.phone}</td>
                 <td className="break-words px-3 py-3">{p.sector}</td>
                 <td className="break-words px-3 py-3">
                   {p.city}
                   {p.postal_code && <span className="text-slate-400"> ({p.postal_code})</span>}
                 </td>
-                <td className="break-all px-3 py-3">
-                  {hideEmails ? <span className="text-slate-400">Masqué</span> : p.email && <a href={`mailto:${p.email}`} className="text-indigo-600 hover:underline">{p.email}</a>}
-                </td>
-                <td className="break-words px-3 py-3">{p.phone}</td>
+                <td className="break-words px-3 py-3">{p.job_title}</td>
                 <td className="px-3 py-3 text-right text-xs leading-6">
                   {p.linkedin && /^https?:\/\//i.test(p.linkedin) && (
                     <span className="flex items-center justify-end gap-2">
