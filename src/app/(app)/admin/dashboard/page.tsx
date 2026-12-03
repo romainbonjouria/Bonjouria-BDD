@@ -6,6 +6,13 @@ import { isSuperAdmin } from "@/lib/roles";
 
 const MONTHS_FR = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
 const fmtDate = (d: Date) => d.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris", dateStyle: "medium" });
+const fmtDateTime = (d: Date) => d.toLocaleString("fr-FR", { timeZone: "Europe/Paris", dateStyle: "medium", timeStyle: "short" });
+const ROLE_LABEL: Record<string, string> = { super_admin: "Super admin", admin: "Admin", user: "Utilisateur" };
+
+type AccountRow = {
+  id: number; username: string; role: string; active: boolean; last_login_at: Date | null;
+  logins30: number; exported: number; group_name: string | null;
+};
 
 function Bars({ items, unit }: { items: { label: string; value: number }[]; unit: string }) {
   const max = Math.max(1, ...items.map((i) => i.value));
@@ -49,7 +56,7 @@ export default async function DashboardPage({
   // Super admin sans groupe choisi : tous les comptes (sauf lui-même)
   const scope = groupId ? sql`u.group_id = ${groupId}` : sql`u.role <> 'super_admin'`;
 
-  const [[kpi], weekly, monthly, inactive, quota] = await Promise.all([
+  const [[kpi], weekly, monthly, inactive, quota, accounts] = await Promise.all([
     sql<{ accounts: number; active: number; logins30: number; exported: number; inactive: number }[]>`
       SELECT
         (SELECT count(*)::int FROM app_users u WHERE ${scope}) AS accounts,
@@ -82,6 +89,16 @@ export default async function DashboardPage({
       WHERE ${scope} AND u.active AND (u.last_login_at IS NULL OR u.last_login_at < now() - interval '30 days')
       ORDER BY u.last_login_at NULLS FIRST, u.username LIMIT 50`,
     groupId ? groupQuota(groupId) : Promise.resolve(null),
+    // Activité de chaque compte du périmètre : dernière connexion, connexions sur 30 jours, personnes exportées ce mois
+    sql<AccountRow[]>`
+      SELECT u.id, u.username, u.role, u.active, u.last_login_at, g.name AS group_name,
+        (SELECT count(*)::int FROM login_log l WHERE l.user_id = u.id AND l.logged_at >= now() - interval '30 days') AS logins30,
+        (SELECT coalesce(sum(e.row_count), 0)::int FROM export_log e
+           WHERE e.user_id = u.id AND e.exported_at >= date_trunc('month', now() AT TIME ZONE 'Europe/Paris') AT TIME ZONE 'Europe/Paris') AS exported
+      FROM app_users u LEFT JOIN groups g ON g.id = u.group_id
+      WHERE ${scope}
+      ORDER BY u.active DESC, u.last_login_at DESC NULLS LAST, u.username
+      LIMIT 500`,
   ]);
 
   return (
@@ -148,6 +165,46 @@ export default async function DashboardPage({
             unit="personnes"
           />
         </div>
+      </div>
+
+      <div className="card">
+        <h2 className="mb-1 font-medium">Activité par compte</h2>
+        <p className="mb-3 text-xs text-slate-400">Dernière connexion, connexions des 30 derniers jours et personnes exportées ce mois-ci</p>
+        {accounts.length === 0 ? (
+          <p className="text-sm text-slate-500">Aucun compte.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[40rem] text-sm">
+              <thead className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <tr className="border-b border-slate-100">
+                  <th className="py-2 pr-3">Compte</th>
+                  {!groupId && <th className="py-2 pr-3">Groupe</th>}
+                  <th className="py-2 pr-3">Rôle</th>
+                  <th className="py-2 pr-3">Dernière connexion</th>
+                  <th className="py-2 pr-3 text-right">Connexions (30 j)</th>
+                  <th className="py-2 text-right">Exportées (mois)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {accounts.map((u) => (
+                  <tr key={u.id} className={u.active ? "" : "text-slate-400"}>
+                    <td className="py-2 pr-3">
+                      <Link href={`/admin/users/${u.id}`} className="break-all font-medium text-brand hover:underline">{u.username}</Link>
+                      {!u.active && <span className="ml-2 text-xs">(désactivé)</span>}
+                    </td>
+                    {!groupId && <td className="py-2 pr-3 text-slate-500">{u.group_name ?? "—"}</td>}
+                    <td className="py-2 pr-3">{ROLE_LABEL[u.role] ?? u.role}</td>
+                    <td className="py-2 pr-3">
+                      {u.last_login_at ? fmtDateTime(u.last_login_at) : <span className="text-slate-400">jamais connecté</span>}
+                    </td>
+                    <td className="py-2 pr-3 text-right tabular-nums">{u.logins30.toLocaleString("fr-FR")}</td>
+                    <td className="py-2 text-right tabular-nums">{u.exported.toLocaleString("fr-FR")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div className="card">
