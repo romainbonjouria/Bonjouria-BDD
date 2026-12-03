@@ -25,7 +25,7 @@ const COLUMNS: { key: PersonField; label: string; width: string }[] = [
 
 /** Bord ombré à droite de la dernière colonne fixe. */
 const EDGE = "shadow-[6px_0_6px_-6px_rgba(15,23,42,0.25)]";
-const W = { check: "w-4", first: "w-26 truncate", last: "w-30 truncate", email: "w-52 truncate" };
+const W = { first: "w-26 truncate", last: "w-30 truncate", email: "w-52 truncate" };
 
 type Props = {
   rows: Person[];
@@ -36,14 +36,20 @@ type Props = {
   hasFilters: boolean;
   /** Emails masqués pour cet utilisateur. */
   hideEmails?: boolean;
+  /** Nombre de fiches des pages précédentes (numérotation des lignes). */
+  offset?: number;
 };
 
-export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilters, hideEmails }: Props) {
-  // Colonnes fixes empilées à gauche. Largeurs (marges comprises) : case à cocher 2.5rem, prénom 8rem, nom 9rem, email 16rem.
+export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilters, hideEmails, offset = 0 }: Props) {
+  // Colonnes fixes empilées à gauche. Largeurs (marges comprises) : n° (+ case à cocher) 6rem ou 4.5rem, prénom 8rem, nom 9rem, email 16rem.
   // Les largeurs sont portées par un bloc intérieur (W) : une cellule de tableau ignore max-width.
-  const sticky = isAdmin
-    ? { check: "sticky left-0 z-10", first: "sticky left-10 z-10", last: "sticky left-42 z-10", email: "sticky left-78 z-10" }
-    : { check: "", first: "sticky left-0 z-10", last: "sticky left-32 z-10", email: "sticky left-68 z-10" };
+  const left = isAdmin
+    ? { num: "left-0", first: "left-24", last: "left-56", email: "left-92" }
+    : { num: "left-0", first: "left-18", last: "left-50", email: "left-86" };
+  const numWidth = isAdmin ? "w-18" : "w-12";
+  // En-tête collé en haut de la zone qui défile ; les cellules d'angle passent au-dessus de tout
+  const head = (k?: keyof typeof left) => (k ? `sticky top-0 ${left[k]} z-30 bg-inherit` : "sticky top-0 z-20 bg-inherit");
+  const cell = (k: keyof typeof left) => `sticky ${left[k]} z-10 bg-inherit`;
   const router = useRouter();
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [allMatching, setAllMatching] = useState(false);
@@ -142,13 +148,13 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-2xl bg-white shadow-soft">
+      <div className="max-h-[65vh] overflow-auto rounded-2xl bg-white shadow-soft">
         <table className="w-max min-w-full text-sm">
           <thead className="text-left text-xs font-semibold uppercase tracking-wide text-brand-dark">
             <tr className="bg-[#f9eae8]">
-              {isAdmin && (
-                <th className={`${sticky.check} bg-inherit px-3 py-3`}>
-                  <div className={W.check}>
+              <th className={`${head("num")} px-3 py-3`}>
+                <div className={`${numWidth} flex items-center gap-2`}>
+                  {isAdmin && (
                     <input
                       type="checkbox"
                       aria-label="Tout sélectionner sur la page"
@@ -156,37 +162,39 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
                       onChange={togglePage}
                       disabled={rows.length === 0}
                     />
-                  </div>
-                </th>
-              )}
-              <th className={`${sticky.first} bg-inherit px-3 py-3`}><div className={W.first}>Prénom</div></th>
-              <th className={`${sticky.last} bg-inherit px-3 py-3`}><div className={W.last}>Nom</div></th>
-              <th className={`${sticky.email} ${EDGE} bg-inherit px-3 py-3`}><div className={W.email}>Email</div></th>
+                  )}
+                  <span>N°</span>
+                </div>
+              </th>
+              <th className={`${head("first")} px-3 py-3`}><div className={W.first}>Prénom</div></th>
+              <th className={`${head("last")} px-3 py-3`}><div className={W.last}>Nom</div></th>
+              <th className={`${head("email")} ${EDGE} px-3 py-3`}><div className={W.email}>Email</div></th>
               {COLUMNS.map((c) => (
-                <th key={c.label} className="whitespace-nowrap px-3 py-3">{c.label}</th>
+                <th key={c.label} className={`${head()} whitespace-nowrap px-3 py-3`}>{c.label}</th>
               ))}
-              <th className="whitespace-nowrap px-3 py-3">LinkedIn</th>
-              {isAdmin && <th className="px-3 py-3" />}
+              <th className={`${head()} whitespace-nowrap px-3 py-3`}>LinkedIn</th>
+              {isAdmin && <th className={`${head()} px-3 py-3`} />}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 align-top">
-            {rows.map((p) => (
+            {rows.map((p, i) => (
               <tr key={p.id} className={selected.has(p.id) || allMatching ? "bg-indigo-50" : "bg-white hover:bg-slate-50"}>
-                {isAdmin && (
-                  <td className={`${sticky.check} bg-inherit px-3 py-3`}>
-                    <div className={W.check}>
+                <td className={`${cell("num")} px-3 py-3`}>
+                  <div className={`${numWidth} flex items-center gap-2`}>
+                    {isAdmin && (
                       <input
                         type="checkbox"
                         aria-label="Sélectionner"
                         checked={allMatching || selected.has(p.id)}
                         onChange={() => toggle(p.id)}
                       />
-                    </div>
-                  </td>
-                )}
-                <td className={`${sticky.first} bg-inherit px-3 py-3 font-medium`}><div className={W.first} title={p.first_name ?? undefined}>{p.first_name}</div></td>
-                <td className={`${sticky.last} bg-inherit px-3 py-3 font-medium`}><div className={W.last} title={p.last_name ?? undefined}>{p.last_name}</div></td>
-                <td className={`${sticky.email} ${EDGE} bg-inherit px-3 py-3`}>
+                    )}
+                    <span className="text-xs tabular-nums text-slate-400">{(offset + i + 1).toLocaleString("fr-FR")}</span>
+                  </div>
+                </td>
+                <td className={`${cell("first")} px-3 py-3 font-medium`}><div className={W.first} title={p.first_name ?? undefined}>{p.first_name}</div></td>
+                <td className={`${cell("last")} px-3 py-3 font-medium`}><div className={W.last} title={p.last_name ?? undefined}>{p.last_name}</div></td>
+                <td className={`${cell("email")} ${EDGE} px-3 py-3`}>
                   <div className={W.email} title={hideEmails ? undefined : p.email ?? undefined}>
                     {hideEmails ? <span className="text-slate-400">Masqué</span> : p.email && <a href={`mailto:${p.email}`} className="text-indigo-600 hover:underline">{p.email}</a>}
                   </div>
@@ -223,7 +231,7 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={COLUMNS.length + (isAdmin ? 6 : 4)} className="px-3 py-10 text-left text-slate-500">
+                <td colSpan={COLUMNS.length + (isAdmin ? 6 : 5)} className="px-3 py-10 text-left text-slate-500">
                   <span className="sticky left-3">Aucun résultat.</span>
                 </td>
               </tr>

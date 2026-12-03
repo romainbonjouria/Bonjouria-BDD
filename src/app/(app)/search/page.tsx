@@ -98,6 +98,7 @@ export default async function SearchPage({
         filterQuery={toQuery(filters)}
         hasFilters={hasFilters}
         hideEmails={user.hide_emails}
+        offset={(page - 1) * PAGE_SIZE}
       />
 
       {pages > 1 && (
