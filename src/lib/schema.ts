@@ -87,6 +87,18 @@ async function migrate() {
   await sql`ALTER TABLE people ADD COLUMN IF NOT EXISTS idcc TEXT`;
   await sql`ALTER TABLE people ADD COLUMN IF NOT EXISTS region TEXT`;
 
+  // Recherches enregistrées par chaque utilisateur (query string des filtres)
+  await sql`
+    CREATE TABLE IF NOT EXISTS saved_filters (
+      id         SERIAL PRIMARY KEY,
+      user_id    INTEGER NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+      name       TEXT NOT NULL,
+      query      TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (user_id, name)
+    )`;
+  await sql`ALTER TABLE saved_filters ENABLE ROW LEVEL SECURITY`;
+
   // Rôles : super_admin / admin / user
   const constraints = await sql<{ conname: string; def: string }[]>`
     SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint

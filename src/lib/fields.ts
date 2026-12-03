@@ -123,6 +123,45 @@ export type FacetField = (typeof FACET_FIELDS)[number];
 
 export type Filters = { q?: string; space?: string; f?: FilterTree };
 
+/** Filtres → query string stable (sert aussi à reconnaître une recherche enregistrée). */
+export function filtersToQuery(filters: Filters, extra: Record<string, string> = {}) {
+  const p = new URLSearchParams();
+  if (filters.q) p.set("q", filters.q);
+  if (filters.space) p.set("space", filters.space);
+  if (filters.f) p.set("f", JSON.stringify(filters.f));
+  for (const [k, v] of Object.entries(extra)) p.set(k, v);
+  return p.toString();
+}
+
+const COLUMN_LABEL = Object.fromEntries(FILTER_COLUMNS.map((c) => [c.key, c.label])) as Record<FilterColumn, string>;
+const OPERATOR_LABEL = Object.fromEntries(FILTER_OPERATORS.map((o) => [o.key, o.label])) as Record<FilterOperator, string>;
+
+function describeRule(r: FilterRule) {
+  const head = `${COLUMN_LABEL[r.field]} ${OPERATOR_LABEL[r.op]}`;
+  if (NO_VALUE_OPERATORS.includes(r.op)) return head;
+  return `${head} ${LIST_OPERATORS.includes(r.op) ? splitList(r.value).join(", ") : r.value.trim()}`;
+}
+
+/** Description lisible des filtres actifs, ex. « Email n'est pas vide et (Poste contient RH ou Poste contient Directeur) ». */
+export function describeFilters(filters: Filters) {
+  const parts: string[] = [];
+  if (filters.q) parts.push(`Recherche ${filters.q}`);
+  const tree = filters.f;
+  if (tree) {
+    const word = (c: Conjunction) => (c === "or" ? " ou " : " et ");
+    const items: string[] = [];
+    for (const i of tree.items) {
+      if (isGroup(i)) {
+        if (i.off) continue;
+        const rules = i.rules.filter(ruleActive).map(describeRule);
+        if (rules.length) items.push(rules.length > 1 ? `(${rules.join(word(i.conj))})` : rules[0]);
+      } else if (ruleActive(i)) items.push(describeRule(i));
+    }
+    if (items.length) parts.push(items.join(word(tree.conj)));
+  }
+  return parts.join(" et ");
+}
+
 // Champs saisissables une fois pour tout un fichier importé (appliqués aux lignes où la cellule est vide)
 export const BATCH_FIELDS = ["sector", "city"] as const satisfies readonly PersonField[];
 export type BatchField = (typeof BATCH_FIELDS)[number];

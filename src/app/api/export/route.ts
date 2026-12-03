@@ -1,8 +1,9 @@
 import { getCurrentUser } from "@/lib/auth";
-import { PERSON_FIELDS } from "@/lib/fields";
+import { PERSON_FIELDS, describeFilters, type Filters } from "@/lib/fields";
 import { sql } from "@/lib/db";
 import { groupQuota } from "@/lib/quotas";
 import { exportPeople, parseFilters, viewerOf } from "@/lib/people";
+import { savedFilterFor } from "@/lib/saved-filters";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,29 @@ function cell(v: string | null) {
   // Neutralise les formules (injection CSV dans Excel)
   const s = /^[=@\t\r]|^[+-][^\d\s(]/.test(v) ? "'" + v : v;
   return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/**
+ * Nom du fichier : nom du filtre enregistré correspondant à la recherche, sinon description des filtres
+ * (ex. « Email n'est pas vide et Poste contient Directeur - 2026-12-03.csv »).
+ */
+async function fileName(userId: number, filters: Filters) {
+  const label = (await savedFilterFor(userId, filters))?.name ?? describeFilters(filters);
+  const date = new Date().toISOString().slice(0, 10);
+  const safe = label
+    .replace(/[\x5c/:*?"<>|\x00-\x1f]+/g, " ") // caractères interdits dans un nom de fichier (Windows)
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120)
+    .replace(/[ .]+$/, "");
+  return `${safe || "export-personnes"} - ${date}.csv`;
+}
+
+/** En-tête Content-Disposition : nom accentué (RFC 5987) et repli ASCII pour les vieux navigateurs. */
+function disposition(name: string) {
+  const ascii = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\x20\x21\x23-\x5b\x5d-\x7e]/g, "_");
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
 export async function GET(req: Request) {
@@ -41,12 +65,11 @@ export async function GET(req: Request) {
     ...rows.map((r) => PERSON_FIELDS.map((f) => cell(r[f.key])).join(";")),
   ];
   const csv = "﻿" + lines.join("\r\n");
-  const date = new Date().toISOString().slice(0, 10);
 
   return new Response(csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="export-personnes-${date}.csv"`,
+      "Content-Disposition": disposition(await fileName(user.id, filters)),
       "Cache-Control": "no-store",
     },
   });

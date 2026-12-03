@@ -1,22 +1,17 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
-import { FACET_FIELDS, countActive, type Filters } from "@/lib/fields";
+import { FACET_FIELDS, countActive, describeFilters, filtersToQuery } from "@/lib/fields";
 import { EXPORT_LIMIT, facetValues, parseFilters, searchPeople, viewerOf } from "@/lib/people";
 import { sql } from "@/lib/db";
 import { groupQuota } from "@/lib/quotas";
+import { canonicalQuery, listSavedFilters } from "@/lib/saved-filters";
 import FilterBuilder from "./filter-builder";
 import PeopleTable from "./people-table";
+import SavedFilters from "./saved-filters";
 
 const PAGE_SIZE = 50;
 
-function toQuery(filters: Filters, extra: Record<string, string> = {}) {
-  const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(filters)) {
-    if (v) p.set(k, typeof v === "string" ? v : JSON.stringify(v));
-  }
-  for (const [k, v] of Object.entries(extra)) p.set(k, v);
-  return p.toString();
-}
+const toQuery = filtersToQuery;
 
 export default async function SearchPage({
   searchParams,
@@ -37,7 +32,13 @@ export default async function SearchPage({
   const quota = user.role !== "super_admin" && user.group_id ? await groupQuota(user.group_id) : null;
   const quotaLeft = quota?.maxExportsMonth != null ? Math.max(0, quota.maxExportsMonth - quota.exportedThisMonth) : null;
 
-  const [{ total, rows }, facets] = await Promise.all([searchPeople(filters, page, PAGE_SIZE, viewer), facetValues(filters, viewer)]);
+  const [{ total, rows }, facets, saved] = await Promise.all([
+    searchPeople(filters, page, PAGE_SIZE, viewer),
+    facetValues(filters, viewer),
+    listSavedFilters(user.id),
+  ]);
+  const currentQuery = toQuery(filters);
+  const activeSaved = currentQuery ? (saved.find((s) => canonicalQuery(s.query) === currentQuery) ?? null) : null;
   const suggestions = Object.fromEntries(FACET_FIELDS.map((k) => [k, facets[k].map((o) => o.value)]));
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   // Des conditions désactivées (œil fermé) ou incomplètes ne comptent pas comme un filtre
@@ -51,6 +52,12 @@ export default async function SearchPage({
           initial={filters.f}
           suggestions={suggestions}
           emailPresenceOnly={user.hide_emails}
+        />
+        <SavedFilters
+          saved={saved.map((s) => ({ id: s.id, name: s.name, query: s.query }))}
+          currentQuery={currentQuery}
+          activeId={activeSaved?.id ?? null}
+          suggestedName={describeFilters(filters)}
         />
         <div className="min-w-56 flex-1">
           <label className="label" htmlFor="q">Recherche libre (nom, prénom, email, société)</label>
@@ -75,7 +82,7 @@ export default async function SearchPage({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-slate-600">
           <strong>{total.toLocaleString("fr-FR")}</strong> personne{total > 1 ? "s" : ""} trouvée{total > 1 ? "s" : ""}
-          {hasFilters && " pour ces critères"}
+          {activeSaved ? <> pour « {activeSaved.name} »</> : hasFilters && " pour ces critères"}
         </p>
         {total > 0 &&
           (quotaLeft !== null && Math.min(total, EXPORT_LIMIT) > quotaLeft ? (
