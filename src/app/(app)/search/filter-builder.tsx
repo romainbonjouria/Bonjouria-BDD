@@ -9,8 +9,11 @@ import ValueInput from "./value-input";
 
 type Props = {
   initial?: FilterTree;
-  /** Espace de données choisi par le super admin : les suggestions de valeurs s'y limitent. */
-  space?: string;
+  /**
+   * Reste de la recherche affichée (query string sans les filtres : recherche libre, liste, espace).
+   * Les nombres suggérés à côté des valeurs en tiennent compte.
+   */
+  baseQuery: string;
   /** Utilisateur sans accès aux emails : seulement « est vide » / « n'est pas vide » sur l'email */
   emailPresenceOnly: boolean;
 };
@@ -26,7 +29,7 @@ type Path = [number] | [number, number];
  * Bouton « Filtres » qui ouvre un panneau de conditions : champ, opérateur (égal à, contient…), valeur,
  * reliées par ET ou OU, avec des groupes de conditions. La recherche se relance à la fermeture du panneau.
  */
-export default function FilterBuilder({ initial, space, emailPresenceOnly }: Props) {
+export default function FilterBuilder({ initial, baseQuery, emailPresenceOnly }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);
@@ -103,6 +106,25 @@ export default function FilterBuilder({ initial, space, emailPresenceOnly }: Pro
         if (isGroup(g)) g.rules.splice(p[1] + 1, 0, copy);
       }
     });
+  }
+
+  /**
+   * Contexte des suggestions d'une condition : le reste de la recherche et les autres conditions du panneau
+   * (même pas encore appliquées), sans la condition en cours de saisie.
+   */
+  function contextFor(p: Path) {
+    const t = structuredClone(tree);
+    if (p.length === 1) t.items.splice(p[0], 1);
+    else {
+      const g = t.items[p[0]];
+      if (isGroup(g)) {
+        g.rules.splice(p[1], 1);
+        if (!g.rules.length) t.items.splice(p[0], 1);
+      }
+    }
+    const params = new URLSearchParams(baseQuery);
+    if (t.items.length) params.set("f", JSON.stringify(t));
+    return params.toString();
   }
 
   const opsFor = (field: FilterColumn) =>
@@ -185,7 +207,7 @@ export default function FilterBuilder({ initial, space, emailPresenceOnly }: Pro
             multiple={list}
             onEnter={close}
             placeholder={list ? "valeur 1, valeur 2…" : r.field === "idcc" ? "ex. 1486" : "Valeur"}
-            space={space}
+            context={contextFor(p)}
           />
         )}
       </>

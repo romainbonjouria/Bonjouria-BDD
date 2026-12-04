@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { SHORT_LIST_FIELDS, SUGGEST_FIELDS, SUGGEST_MIN_CHARS, type FilterColumn, type SuggestField } from "@/lib/fields";
+import { SUGGEST_FIELDS, SUGGEST_MIN_CHARS, type FilterColumn } from "@/lib/fields";
 
 type Suggestion = { value: string; count: number };
 
@@ -14,11 +14,14 @@ type Props = {
   /** Entrée sans suggestion choisie (ex. appliquer les filtres). */
   onEnter: () => void;
   placeholder: string;
-  /** Espace de données choisi par le super admin. */
-  space?: string;
+  /**
+   * Reste de la recherche (query string : recherche libre, liste, espace, autres filtres) :
+   * le nombre affiché à côté d'une valeur compte les fiches qui y répondent aussi.
+   */
+  context: string;
 };
 
-// Réponses déjà reçues (champ + espace + texte), pour ne pas redemander en effaçant / retapant
+// Réponses déjà reçues (champ + contexte + texte), pour ne pas redemander en effaçant / retapant
 const cache = new Map<string, Suggestion[]>();
 const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
@@ -40,10 +43,10 @@ function highlight(text: string, token: string): ReactNode {
 }
 
 /** Champ « valeur » d'un filtre, avec les valeurs existantes et leur nombre de fiches dès 3 lettres. */
-export default function ValueInput({ field, value, onChange, multiple, onEnter, placeholder, space }: Props) {
+export default function ValueInput({ field, value, onChange, multiple, onEnter, placeholder, context }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [focused, setFocused] = useState(false);
-  // Suggestions reçues, avec la demande à laquelle elles répondent (champ, espace, texte)
+  // Suggestions reçues, avec la demande à laquelle elles répondent (champ, contexte, texte)
   const [result, setResult] = useState<{ key: string; items: Suggestion[] } | null>(null);
   const [loading, setLoading] = useState(false);
   const [active, setActive] = useState(-1);
@@ -51,9 +54,9 @@ export default function ValueInput({ field, value, onChange, multiple, onEnter, 
 
   const enabled = (SUGGEST_FIELDS as readonly string[]).includes(field);
   const token = currentToken(value, multiple);
-  const shortList = (SHORT_LIST_FIELDS as readonly string[]).includes(field);
-  const wanted = enabled && focused && !dismissed && (token.length >= SUGGEST_MIN_CHARS || (shortList && token === ""));
-  const key = `${field}|${space ?? ""}|${fold(token)}`;
+  // Rien avant 3 lettres
+  const wanted = enabled && focused && !dismissed && token.length >= SUGGEST_MIN_CHARS;
+  const key = `${field}|${context}|${fold(token)}`;
   // Jamais de suggestions d'une autre demande (ancien champ ou ancien texte) : on ne pourrait pas les distinguer
   const items = result?.key === key ? result.items : (cache.get(key) ?? null);
 
@@ -64,7 +67,9 @@ export default function ValueInput({ field, value, onChange, multiple, onEnter, 
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        const params = new URLSearchParams({ field, q: token, ...(space ? { space } : {}) });
+        const params = new URLSearchParams(context);
+        params.set("field", field);
+        params.set("text", token);
         const res = await fetch(`/api/suggest?${params}`, { signal: ctrl.signal });
         const data: Suggestion[] = res.ok ? await res.json() : [];
         cache.set(key, data);
@@ -80,7 +85,7 @@ export default function ValueInput({ field, value, onChange, multiple, onEnter, 
       ctrl.abort();
       setLoading(false);
     };
-  }, [wanted, key, field, token, space]);
+  }, [wanted, key, field, token, context]);
 
   // Nouvelle liste : aucune ligne présélectionnée
   useEffect(() => setActive(-1), [key]);

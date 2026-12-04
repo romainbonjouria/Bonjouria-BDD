@@ -8,7 +8,7 @@ import { listVisibility } from "./lists";
 import {
   FACET_FIELDS, FILTER_COLUMNS, FILTER_OPERATORS, LIST_OPERATORS, NO_VALUE_OPERATORS, PERSON_KEYS, isGroup, ruleActive, splitList,
   type Conjunction, type FacetField, type FilterColumn, type FilterGroup, type FilterRule, type FilterTree, type Filters, type Person, type PersonField,
-  type Sort, type SuggestField,
+  type Sort, type SuggestField, SUGGEST_MIN_CHARS,
 } from "./fields";
 
 type SearchParams = Record<string, string | string[] | undefined> | URLSearchParams;
@@ -237,19 +237,23 @@ function maskEmails<T extends { email: string | null }>(rows: T[], hide: boolean
 const SUGGEST_LIMIT = 15;
 
 /**
- * Valeurs existantes d'un champ contenant le texte saisi (accents et casse ignorés), avec leur nombre de fiches,
- * dans l'espace visible. Celles qui commencent par le texte d'abord, puis les plus fréquentes.
- * Texte vide : les valeurs les plus fréquentes (utile pour les champs à peu de valeurs, comme la famille de poste).
+ * Valeurs existantes d'un champ contenant le texte saisi (accents et casse ignorés), avec leur nombre de fiches
+ * parmi celles qui répondent déjà à la recherche en cours (`f` : recherche libre, liste, espace, autres filtres).
+ * Celles qui commencent par le texte d'abord, puis les plus fréquentes.
  */
 export async function suggestValues(field: SuggestField, text: string, viewer: Viewer, f: Filters = {}) {
   // Sans accès aux emails, aucune suggestion d'email
   if (field === "email" && viewer.noEmail) return [];
   const q = text.trim().slice(0, 100);
+  if (q.length < SUGGEST_MIN_CHARS) return [];
   const col = sql(field);
-  const space = spaceCondition(f, viewer);
-  const conds = [...(space ? [space] : []), sql`${col} IS NOT NULL`, sql`trim(${col}) <> ''`];
-  if (q) conds.push(sql`unaccent(${col}) ILIKE unaccent(${contains(q)})`);
-  const starts = q ? sql`(unaccent(lower(${col})) LIKE unaccent(lower(${q.replace(/[\\%_]/g, (m) => "\\" + m) + "%"})))` : sql`false`;
+  const conds = [
+    ...(await whereParts(f, viewer)),
+    sql`${col} IS NOT NULL`,
+    sql`trim(${col}) <> ''`,
+    sql`unaccent(${col}) ILIKE unaccent(${contains(q)})`,
+  ];
+  const starts = sql`(unaccent(lower(${col})) LIKE unaccent(lower(${q.replace(/[\\%_]/g, (m) => "\\" + m) + "%"})))`;
   // Villes et secteurs : on lit plus de variantes, regroupées ensuite (« Greater Lyon Area » compte pour « Lyon »)
   const grouped = isGrouped(field);
   const rows = await sql<{ value: string; count: number; starts: boolean }[]>`

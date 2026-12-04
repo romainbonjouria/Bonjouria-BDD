@@ -112,7 +112,7 @@ export default async function SearchPage({
           <FilterBuilder
             key={JSON.stringify(filters.f ?? null)}
             initial={filters.f}
-            space={filters.space}
+            baseQuery={toQuery({ q: filters.q, space: filters.space, list: filters.list })}
             emailPresenceOnly={user.hide_emails}
           />
           <SavedFilters

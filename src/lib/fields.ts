@@ -91,8 +91,6 @@ export const SUGGEST_FIELDS = [
 export type SuggestField = (typeof SUGGEST_FIELDS)[number];
 /** Nombre de caractères à taper avant les suggestions. */
 export const SUGGEST_MIN_CHARS = 3;
-/** Champs à peu de valeurs : toutes proposées dès que le champ est sélectionné, sans rien taper. */
-export const SHORT_LIST_FIELDS: readonly SuggestField[] = ["job_family", "region", "country"];
 /** Opérateurs sans valeur à saisir. */
 export const NO_VALUE_OPERATORS: readonly FilterOperator[] = ["empty", "not_empty"];
 
