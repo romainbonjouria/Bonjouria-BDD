@@ -5,11 +5,12 @@ import {
   FILTER_COLUMNS, FILTER_OPERATORS, LIST_OPERATORS, NO_VALUE_OPERATORS, countActive, isGroup,
   type Conjunction, type FilterColumn, type FilterOperator, type FilterRule, type FilterTree,
 } from "@/lib/fields";
+import ValueInput from "./value-input";
 
 type Props = {
   initial?: FilterTree;
-  /** Valeurs existantes proposées pendant la saisie, par champ */
-  suggestions: Partial<Record<FilterColumn, string[]>>;
+  /** Espace de données choisi par le super admin : les suggestions de valeurs s'y limitent. */
+  space?: string;
   /** Utilisateur sans accès aux emails : seulement « est vide » / « n'est pas vide » sur l'email */
   emailPresenceOnly: boolean;
 };
@@ -25,7 +26,7 @@ type Path = [number] | [number, number];
  * Bouton « Filtres » qui ouvre un panneau de conditions : champ, opérateur (égal à, contient…), valeur,
  * reliées par ET ou OU, avec des groupes de conditions. La recherche se relance à la fermeture du panneau.
  */
-export default function FilterBuilder({ initial, suggestions, emailPresenceOnly }: Props) {
+export default function FilterBuilder({ initial, space, emailPresenceOnly }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);
@@ -47,7 +48,8 @@ export default function FilterBuilder({ initial, suggestions, emailPresenceOnly 
       if (!rootRef.current?.contains(e.target as Node)) close();
       else if (!(e.target as HTMLElement).closest("[data-menu]")) setMenu(null);
     };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && (menu ? setMenu(null) : close());
+    // Une touche déjà traitée (ex. Échap qui ferme les suggestions d'une valeur) ne ferme pas le panneau
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && (menu ? setMenu(null) : close());
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     return () => {
@@ -176,19 +178,14 @@ export default function FilterBuilder({ initial, suggestions, emailPresenceOnly 
         {NO_VALUE_OPERATORS.includes(r.op) ? (
           <span />
         ) : (
-          <input
+          <ValueInput
+            field={r.field}
             value={r.value}
-            onChange={(e) => changeRule(p, { value: e.target.value })}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                close();
-              }
-            }}
-            list={suggestions[r.field]?.length && !list ? `fb-${r.field}` : undefined}
+            onChange={(value) => changeRule(p, { value })}
+            multiple={list}
+            onEnter={close}
             placeholder={list ? "valeur 1, valeur 2…" : r.field === "idcc" ? "ex. 1486" : "Valeur"}
-            className="input py-2"
-            aria-label="Valeur"
+            space={space}
           />
         )}
       </>
@@ -287,11 +284,6 @@ export default function FilterBuilder({ initial, suggestions, emailPresenceOnly 
             </button>
           </div>
 
-          {Object.entries(suggestions).map(([field, values]) => (
-            <datalist key={field} id={`fb-${field}`}>
-              {values?.map((v) => <option key={v} value={v} />)}
-            </datalist>
-          ))}
         </div>
       )}
     </div>

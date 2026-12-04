@@ -8,7 +8,7 @@ import { listVisibility } from "./lists";
 import {
   FACET_FIELDS, FILTER_COLUMNS, FILTER_OPERATORS, LIST_OPERATORS, NO_VALUE_OPERATORS, PERSON_KEYS, isGroup, ruleActive, splitList,
   type Conjunction, type FacetField, type FilterColumn, type FilterGroup, type FilterRule, type FilterTree, type Filters, type Person, type PersonField,
-  type Sort,
+  type Sort, type SuggestField,
 } from "./fields";
 
 type SearchParams = Record<string, string | string[] | undefined> | URLSearchParams;
@@ -232,6 +232,35 @@ async function whereParts(f: Filters, viewer: Viewer) {
 function maskEmails<T extends { email: string | null }>(rows: T[], hide: boolean) {
   if (hide) for (const r of rows) r.email = null;
   return rows;
+}
+
+const SUGGEST_LIMIT = 15;
+
+/**
+ * Valeurs existantes d'un champ contenant le texte saisi (accents et casse ignorés), avec leur nombre de fiches,
+ * dans l'espace visible. Celles qui commencent par le texte d'abord, puis les plus fréquentes.
+ * Texte vide : les valeurs les plus fréquentes (utile pour les champs à peu de valeurs, comme la famille de poste).
+ */
+export async function suggestValues(field: SuggestField, text: string, viewer: Viewer, f: Filters = {}) {
+  // Sans accès aux emails, aucune suggestion d'email
+  if (field === "email" && viewer.noEmail) return [];
+  const q = text.trim().slice(0, 100);
+  const col = sql(field);
+  const space = spaceCondition(f, viewer);
+  const conds = [...(space ? [space] : []), sql`${col} IS NOT NULL`, sql`trim(${col}) <> ''`];
+  if (q) conds.push(sql`unaccent(${col}) ILIKE unaccent(${contains(q)})`);
+  const starts = q ? sql`(unaccent(lower(${col})) LIKE unaccent(lower(${q.replace(/[\\%_]/g, (m) => "\\" + m) + "%"})))` : sql`false`;
+  // Villes et secteurs : on lit plus de variantes, regroupées ensuite (« Greater Lyon Area » compte pour « Lyon »)
+  const grouped = isGrouped(field);
+  const rows = await sql<{ value: string; count: number; starts: boolean }[]>`
+    SELECT ${col} AS value, count(*)::int AS count, ${starts} AS starts
+    FROM people ${whereOf(conds)}
+    GROUP BY 1 ORDER BY 3 DESC, 2 DESC, 1 LIMIT ${grouped ? 300 : SUGGEST_LIMIT}`;
+  if (!grouped) return rows.map((r) => ({ value: r.value, count: r.count }));
+  const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return groupFacet(field, rows)
+    .sort((a, b) => Number(fold(b.value).startsWith(fold(q))) - Number(fold(a.value).startsWith(fold(q))) || b.count - a.count)
+    .slice(0, SUGGEST_LIMIT);
 }
 
 export type Facets = Record<FacetField, { value: string; count: number }[]>;

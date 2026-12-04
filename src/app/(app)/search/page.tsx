@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
-import { FACET_FIELDS, countActive, describeFilters, filtersToQuery, parsePageSize, parseSort, viewParams } from "@/lib/fields";
+import { countActive, describeFilters, filtersToQuery, parsePageSize, parseSort, viewParams } from "@/lib/fields";
 import { MAX_LIST_ITEMS, getContactList, listContactLists, listFolders } from "@/lib/lists";
-import { EXPORT_LIMIT, facetValues, parseFilters, searchPeople, viewerOf } from "@/lib/people";
+import { EXPORT_LIMIT, parseFilters, searchPeople, viewerOf } from "@/lib/people";
 import { sql } from "@/lib/db";
 import { groupQuota } from "@/lib/quotas";
 import { canonicalQuery, listSavedFilters } from "@/lib/saved-filters";
@@ -37,9 +37,8 @@ export default async function SearchPage({
   const quota = user.role !== "super_admin" && user.group_id ? await groupQuota(user.group_id) : null;
   const quotaLeft = quota?.maxExportsMonth != null ? Math.max(0, quota.maxExportsMonth - quota.exportedThisMonth) : null;
 
-  const [{ total, rows }, facets, saved, lists, folders, currentList] = await Promise.all([
+  const [{ total, rows }, saved, lists, folders, currentList] = await Promise.all([
     searchPeople(filters, page, pageSize, viewer, sort),
-    facetValues(filters, viewer),
     listSavedFilters(user.id),
     listContactLists(user),
     listFolders(user),
@@ -47,7 +46,6 @@ export default async function SearchPage({
   ]);
   const currentQuery = toQuery(filters);
   const activeSaved = currentQuery ? (saved.find((s) => canonicalQuery(s.query) === currentQuery) ?? null) : null;
-  const suggestions = Object.fromEntries(FACET_FIELDS.map((k) => [k, facets[k].map((o) => o.value)]));
   const pages = Math.max(1, Math.ceil(total / pageSize));
   // Des conditions désactivées (œil fermé) ou incomplètes ne comptent pas comme un filtre
   const hasSearchFilters = Boolean(filters.q || filters.space || countActive(filters.f) > 0);
@@ -114,7 +112,7 @@ export default async function SearchPage({
           <FilterBuilder
             key={JSON.stringify(filters.f ?? null)}
             initial={filters.f}
-            suggestions={suggestions}
+            space={filters.space}
             emailPresenceOnly={user.hide_emails}
           />
           <SavedFilters

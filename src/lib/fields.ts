@@ -82,6 +82,17 @@ export const FILTER_OPERATORS = [
 export type FilterOperator = (typeof FILTER_OPERATORS)[number]["key"];
 /** Opérateurs qui prennent plusieurs valeurs, séparées par des virgules. */
 export const LIST_OPERATORS: readonly FilterOperator[] = ["contains_any", "not_contains_any"];
+
+/** Champs dont les valeurs existantes sont suggérées pendant la saisie d'un filtre (texte libre long et liens exclus). */
+export const SUGGEST_FIELDS = [
+  "first_name", "last_name", "email", "phone", "sector", "city", "region", "job_title", "job_family",
+  "company", "siren", "siret", "idcc", "postal_code", "country",
+] as const satisfies readonly FilterColumn[];
+export type SuggestField = (typeof SUGGEST_FIELDS)[number];
+/** Nombre de caractères à taper avant les suggestions. */
+export const SUGGEST_MIN_CHARS = 3;
+/** Champs à peu de valeurs : toutes proposées dès que le champ est sélectionné, sans rien taper. */
+export const SHORT_LIST_FIELDS: readonly SuggestField[] = ["job_family", "region", "country"];
 /** Opérateurs sans valeur à saisir. */
 export const NO_VALUE_OPERATORS: readonly FilterOperator[] = ["empty", "not_empty"];
 
