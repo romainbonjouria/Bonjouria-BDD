@@ -162,6 +162,21 @@ async function migrate() {
   await sql`ALTER TABLE contact_lists ADD COLUMN IF NOT EXISTS folder_id INTEGER REFERENCES list_folders(id) ON DELETE SET NULL`;
   // Liste « à jour automatiquement » : filtres de recherche rejoués à chaque ouverture (NULL : liste figée, contacts dans contact_list_items)
   await sql`ALTER TABLE contact_lists ADD COLUMN IF NOT EXISTS query TEXT`;
+  // Listes et dossiers partagés par un collègue que l'utilisateur a masqués de sa colonne (pour lui seul)
+  await sql`
+    CREATE TABLE IF NOT EXISTS list_hidden (
+      user_id INTEGER NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+      list_id INTEGER NOT NULL REFERENCES contact_lists(id) ON DELETE CASCADE,
+      PRIMARY KEY (user_id, list_id)
+    )`;
+  await sql`ALTER TABLE list_hidden ENABLE ROW LEVEL SECURITY`;
+  await sql`
+    CREATE TABLE IF NOT EXISTS folder_hidden (
+      user_id   INTEGER NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+      folder_id INTEGER NOT NULL REFERENCES list_folders(id) ON DELETE CASCADE,
+      PRIMARY KEY (user_id, folder_id)
+    )`;
+  await sql`ALTER TABLE folder_hidden ENABLE ROW LEVEL SECURITY`;
 
   // Rôles : super_admin / admin / user
   const constraints = await sql<{ conname: string; def: string }[]>`

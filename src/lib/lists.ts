@@ -54,15 +54,21 @@ export type ContactList = {
   items: number;
   updated_at: Date;
   can_manage: boolean;
+  /** Masquée par l'utilisateur (liste d'un collègue qu'il ne veut plus voir dans sa colonne). */
+  hidden: boolean;
 };
 
-export type ListFolder = { id: number; name: string; owner_id: number | null; shared: boolean; can_manage: boolean };
+export type ListFolder = { id: number; name: string; owner_id: number | null; shared: boolean; can_manage: boolean; hidden: boolean };
+
+/** Dossier f masqué par l'utilisateur. */
+const folderHidden = (u: ListUser) => sql`EXISTS (SELECT 1 FROM folder_hidden h WHERE h.user_id = ${u.id} AND h.folder_id = f.id) AS hidden`;
 
 const LIST_COLUMNS = (u: ListUser) => sql`
   l.id, l.name, l.owner_id, o.username AS owner_name, l.group_id, l.folder_id, f.name AS folder_name,
   l.shared, coalesce(f.shared, false) AS folder_shared, l.query, l.updated_at,
   CASE WHEN l.query IS NULL THEN (SELECT count(*)::int FROM contact_list_items i WHERE i.list_id = l.id) ELSE 0 END AS items,
-  ${manageable(u, "l")} AS can_manage`;
+  ${manageable(u, "l")} AS can_manage,
+  EXISTS (SELECT 1 FROM list_hidden h WHERE h.user_id = ${u.id} AND h.list_id = l.id) AS hidden`;
 
 /** Listes visibles par l'utilisateur : les siennes et celles que son groupe partage. */
 export async function listContactLists(u: ListUser) {
@@ -87,7 +93,7 @@ export async function getContactList(u: ListUser, id: number) {
 /** Dossiers visibles : les siens et ceux que son groupe partage. */
 export async function listFolders(u: ListUser) {
   return sql<ListFolder[]>`
-    SELECT f.id, f.name, f.owner_id, f.shared, ${manageable(u, "f")} AS can_manage
+    SELECT f.id, f.name, f.owner_id, f.shared, ${manageable(u, "f")} AS can_manage, ${folderHidden(u)}
     FROM list_folders f WHERE ${folderVisibility(u)} ORDER BY lower(f.name), f.id`;
 }
 
@@ -95,7 +101,7 @@ export async function getFolder(u: ListUser, id: number) {
   if (!Number.isInteger(id) || id <= 0) return null;
   const access = u.role === "super_admin" ? sql`true` : folderVisibility(u);
   const [folder] = await sql<(ListFolder & { group_id: number | null })[]>`
-    SELECT f.id, f.name, f.owner_id, f.group_id, f.shared, ${manageable(u, "f")} AS can_manage
+    SELECT f.id, f.name, f.owner_id, f.group_id, f.shared, ${manageable(u, "f")} AS can_manage, ${folderHidden(u)}
     FROM list_folders f WHERE f.id = ${id} AND ${access}`;
   return folder ?? null;
 }

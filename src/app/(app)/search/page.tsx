@@ -44,6 +44,9 @@ export default async function SearchPage({
     listFolders(user),
     filters.list ? getContactList(user, Number(filters.list)) : Promise.resolve(null),
   ]);
+  // Listes et dossiers masqués par l'utilisateur (une liste d'un dossier masqué l'est aussi)
+  const hiddenFolders = new Set(folders.filter((f) => f.hidden).map((f) => f.id));
+  const isHidden = (l: (typeof lists)[number]) => l.hidden || (l.folder_id !== null && hiddenFolders.has(l.folder_id));
   const currentQuery = toQuery(filters);
   const activeSaved = currentQuery ? (saved.find((s) => canonicalQuery(s.query) === currentQuery) ?? null) : null;
   const pages = Math.max(1, Math.ceil(total / pageSize));
@@ -60,7 +63,7 @@ export default async function SearchPage({
         <ListsSidebar
           activeListId={currentList?.id ?? null}
           canShare={user.group_id !== null}
-          folders={folders.map((f) => ({ id: f.id, name: f.name, shared: f.shared, canManage: f.can_manage, mine: f.owner_id === user.id }))}
+          folders={folders.map((f) => ({ id: f.id, name: f.name, shared: f.shared, canManage: f.can_manage, mine: f.owner_id === user.id, hidden: f.hidden }))}
           lists={lists.map((l) => ({
             id: l.id,
             name: l.name,
@@ -71,6 +74,7 @@ export default async function SearchPage({
             canManage: l.can_manage,
             mine: l.owner_id === user.id,
             ownerName: l.owner_name,
+            hidden: l.hidden,
           }))}
         />
       </aside>
@@ -152,7 +156,7 @@ export default async function SearchPage({
               query={toQuery(filters)}
               total={total}
               suggestedName={(activeSaved?.name ?? describeFilters(filters)).slice(0, 80)}
-              folders={folders.map((f) => ({ id: f.id, name: f.name }))}
+              folders={folders.filter((f) => !f.hidden).map((f) => ({ id: f.id, name: f.name }))}
               canShare={user.group_id !== null}
               maxStatic={MAX_LIST_ITEMS}
             />
@@ -182,7 +186,7 @@ export default async function SearchPage({
           offset={(page - 1) * pageSize}
           sort={sort}
           pageSize={pageSize}
-          lists={lists.filter((l) => l.query === null).map((l) => ({ id: l.id, name: l.name, items: l.items, shared: l.shared }))}
+          lists={lists.filter((l) => l.query === null && !isHidden(l)).map((l) => ({ id: l.id, name: l.name, items: l.items, shared: l.shared }))}
           currentList={currentList ? { id: currentList.id, name: currentList.name, dynamic: currentList.query !== null } : null}
         />
 

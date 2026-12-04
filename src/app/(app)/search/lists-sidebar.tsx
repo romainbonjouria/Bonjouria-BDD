@@ -5,10 +5,18 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type DragEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  deleteFolder, deleteList, moveList, newFolder, renameFolder, renameList, setFolderShared, setListShared,
+  deleteFolder, deleteList, moveList, newFolder, renameFolder, renameList, setFolderShared, setHidden, setListShared,
 } from "../lists/actions";
 
-export type SidebarFolder = { id: number; name: string; shared: boolean; canManage: boolean; mine: boolean };
+export type SidebarFolder = {
+  id: number;
+  name: string;
+  shared: boolean;
+  canManage: boolean;
+  mine: boolean;
+  /** Dossier d'un collègue masqué par l'utilisateur. */
+  hidden: boolean;
+};
 export type SidebarList = {
   id: number;
   name: string;
@@ -20,6 +28,8 @@ export type SidebarList = {
   canManage: boolean;
   mine: boolean;
   ownerName: string | null;
+  /** Liste d'un collègue masquée par l'utilisateur. */
+  hidden: boolean;
 };
 
 type Props = {
@@ -46,6 +56,7 @@ export default function ListsSidebar({ folders, lists, activeListId, canShare }:
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [showHidden, setShowHidden] = useState(false);
 
   useEffect(() => {
     if (!menu) return;
@@ -69,11 +80,24 @@ export default function ListsSidebar({ folders, lists, activeListId, canShare }:
     };
   }, [menu]);
 
+  const item = "block w-full rounded-lg px-3 py-1.5 text-left hover:bg-soft/40 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent";
   const folderIds = new Set(folders.map((f) => f.id));
-  const inFolder = (id: number) => lists.filter((l) => l.folderId === id);
+  // Masqués par l'utilisateur : rangés dans « Masquées », en bas (une liste d'un dossier masqué suit son dossier)
+  const hiddenFolders = folders.filter((f) => f.hidden);
+  const hiddenFolderIds = new Set(hiddenFolders.map((f) => f.id));
+  const shownFolders = folders.filter((f) => !f.hidden);
+  const shown = lists.filter((l) => !l.hidden && !(l.folderId !== null && hiddenFolderIds.has(l.folderId)));
+  const hiddenLists = lists.filter((l) => l.hidden && !(l.folderId !== null && hiddenFolderIds.has(l.folderId)));
+  const hiddenCount = hiddenFolders.length + hiddenLists.length;
+  const inFolder = (id: number) => shown.filter((l) => l.folderId === id);
   // Hors dossier : les siennes ; les listes d'un collègue dont le dossier n'est pas visible vont dans « Partagées avec moi »
-  const loose = lists.filter((l) => (l.folderId === null || !folderIds.has(l.folderId)) && l.mine);
-  const sharedWithMe = lists.filter((l) => (l.folderId === null || !folderIds.has(l.folderId)) && !l.mine);
+  const loose = shown.filter((l) => (l.folderId === null || !folderIds.has(l.folderId)) && l.mine);
+  const sharedWithMe = shown.filter((l) => (l.folderId === null || !folderIds.has(l.folderId)) && !l.mine);
+  const hideButton = (kind: "list" | "folder", id: number, hidden: boolean) => (
+    <button type="button" className={item} onClick={() => run(() => setHidden(kind, id, !hidden))}>
+      {hidden ? "Réafficher dans ma colonne" : "Masquer de ma colonne"}
+    </button>
+  );
 
   function run(fn: () => Promise<{ error: string } | object>, after?: () => void) {
     setError(null);
@@ -144,8 +168,6 @@ export default function ListsSidebar({ folders, lists, activeListId, canShare }:
     );
   }
 
-  const item = "block w-full rounded-lg px-3 py-1.5 text-left hover:bg-soft/40 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent";
-
   function listRow(l: SidebarList, indent: boolean) {
     const active = l.id === activeListId;
     return (
@@ -176,7 +198,7 @@ export default function ListsSidebar({ folders, lists, activeListId, canShare }:
               <button type="button" className={item} disabled={l.folderId === null} onClick={() => run(() => moveList(l.id, null))}>
                 Hors dossier
               </button>
-              {folders.map((f) => (
+              {shownFolders.map((f) => (
                 <button key={f.id} type="button" className={`${item} truncate`} disabled={l.folderId === f.id} onClick={() => run(() => moveList(l.id, f.id))}>
                   📁 {f.name}
                 </button>
@@ -204,7 +226,8 @@ export default function ListsSidebar({ folders, lists, activeListId, canShare }:
                   }}>Supprimer</button>
                 </>
               )}
-              {!l.canManage && <p className="px-3 py-1.5 text-xs text-slate-400">Créée par {l.ownerName ?? "un collègue"}</p>}
+              {!l.mine && hideButton("list", l.id, l.hidden)}
+              {!l.mine && <p className="px-3 py-1.5 text-xs text-slate-400">Créée par {l.ownerName ?? "un collègue"}</p>}
             </>
           )
         ))}
@@ -244,7 +267,7 @@ export default function ListsSidebar({ folders, lists, activeListId, canShare }:
         )}
 
         <ul className="space-y-0.5">
-          {folders.map((f) => {
+          {shownFolders.map((f) => {
             const open = !collapsed.has(f.id);
             const children = inFolder(f.id);
             return (
@@ -270,8 +293,10 @@ export default function ListsSidebar({ folders, lists, activeListId, canShare }:
                     {f.shared && <span aria-label="Dossier partagé" title="Dossier partagé : toutes ses listes sont visibles par le groupe" className="shrink-0 text-xs">👥</span>}
                     <span className="shrink-0 text-xs font-normal text-slate-400">{children.length}</span>
                   </button>
-                  {f.canManage && menuButton(`f${f.id}`, `Actions sur le dossier ${f.name}`, (
+                  {(f.canManage || !f.mine) && menuButton(`f${f.id}`, `Actions sur le dossier ${f.name}`, (
                     <>
+                      {f.canManage && (
+                      <>
                       <button type="button" className={item} onClick={() => {
                         const name = prompt("Nouveau nom du dossier :", f.name)?.trim();
                         if (name && name !== f.name) run(() => renameFolder(f.id, name));
@@ -286,6 +311,9 @@ export default function ListsSidebar({ folders, lists, activeListId, canShare }:
                         if (!confirm(`Supprimer le dossier « ${f.name} » ? Ses ${children.length} liste(s) sont conservées, hors dossier.`)) return setMenu(null);
                         run(() => deleteFolder(f.id));
                       }}>Supprimer le dossier</button>
+                      </>
+                      )}
+                      {!f.mine && hideButton("folder", f.id, false)}
                     </>
                   ))}
                 </div>
@@ -300,9 +328,9 @@ export default function ListsSidebar({ folders, lists, activeListId, canShare }:
           })}
         </ul>
 
-        {(loose.length > 0 || folders.length > 0) && (
+        {(loose.length > 0 || shownFolders.length > 0) && (
           <div {...dropProps("root", null)} className={`mt-1 rounded-lg ${dropTarget === "root" ? "bg-soft ring-2 ring-brand/40" : ""}`}>
-            {folders.length > 0 && (
+            {shownFolders.length > 0 && (
               <p className="px-2 pb-0.5 pt-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Hors dossier</p>
             )}
             <ul className="space-y-0.5">{loose.map((l) => listRow(l, false))}</ul>
@@ -314,6 +342,41 @@ export default function ListsSidebar({ folders, lists, activeListId, canShare }:
             <p className="mt-3 px-2 pb-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Partagées avec moi</p>
             <ul className="space-y-0.5">{sharedWithMe.map((l) => listRow(l, false))}</ul>
           </>
+        )}
+
+        {hiddenCount > 0 && (
+          <div className="mt-3 border-t border-soft/70 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowHidden(!showHidden)}
+              className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-400 hover:text-slate-600"
+              aria-expanded={showHidden}
+            >
+              <span aria-hidden className="w-3 text-[10px]">{showHidden ? "▾" : "▸"}</span>
+              Masquées ({hiddenCount})
+            </button>
+            {showHidden && (
+              <ul className="space-y-0.5 opacity-80">
+                {hiddenFolders.map((f) => (
+                  <li key={`hf${f.id}`} className="group flex items-center gap-1 rounded-lg pr-1 hover:bg-soft/30">
+                    <span className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1.5 text-slate-600">
+                      <span aria-hidden className="shrink-0">📁</span>
+                      <span className="min-w-0 flex-1 truncate" title={f.name}>{f.name}</span>
+                      <span className="shrink-0 text-xs text-slate-400">{lists.filter((l) => l.folderId === f.id).length}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => run(() => setHidden("folder", f.id, false))}
+                      className="shrink-0 rounded-md px-1.5 py-0.5 text-xs text-slate-500 hover:bg-white hover:text-brand"
+                    >
+                      Réafficher
+                    </button>
+                  </li>
+                ))}
+                {hiddenLists.map((l) => listRow(l, false))}
+              </ul>
+            )}
+          </div>
         )}
       </div>
     </div>

@@ -156,6 +156,27 @@ export async function setListShared(listId: number, shared: boolean): Promise<Re
   return { ok: true };
 }
 
+/**
+ * Masque (ou réaffiche) une liste ou un dossier partagé par un collègue, pour l'utilisateur seulement.
+ * Ses propres listes et dossiers ne se masquent pas : il peut les supprimer.
+ */
+export async function setHidden(kind: "list" | "folder", id: number, hidden: boolean): Promise<Result> {
+  const user = await requireUser();
+  const target = kind === "list" ? await getContactList(user, Number(id)) : await getFolder(user, Number(id));
+  if (!target) return { error: kind === "list" ? "Liste introuvable." : "Dossier introuvable." };
+  if (target.owner_id === user.id) return { error: "Vous ne pouvez masquer que ce que vos collègues partagent." };
+  if (kind === "list") {
+    if (hidden) await sql`INSERT INTO list_hidden (user_id, list_id) VALUES (${user.id}, ${target.id}) ON CONFLICT DO NOTHING`;
+    else await sql`DELETE FROM list_hidden WHERE user_id = ${user.id} AND list_id = ${target.id}`;
+  } else if (hidden) {
+    await sql`INSERT INTO folder_hidden (user_id, folder_id) VALUES (${user.id}, ${target.id}) ON CONFLICT DO NOTHING`;
+  } else {
+    await sql`DELETE FROM folder_hidden WHERE user_id = ${user.id} AND folder_id = ${target.id}`;
+  }
+  refresh();
+  return { ok: true };
+}
+
 /** Range une liste dans un dossier visible (null : hors dossier). */
 export async function moveList(listId: number, folderId: number | null): Promise<Result> {
   const ctx = await manageableList(listId);
