@@ -7,6 +7,8 @@ export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   // /invite : page publique où une personne invitée choisit son mot de passe
   if (pathname === "/login" || pathname === "/api/health" || pathname.startsWith("/invite/")) return NextResponse.next();
+  // /api/mcp : serveur MCP pour les assistants IA, authentifié par un jeton personnel (pas de cookie de session)
+  if (pathname === "/api/mcp" || pathname.startsWith("/api/mcp/")) return NextResponse.next();
 
   const session = await verifySession(req.cookies.get(SESSION_COOKIE)?.value);
   if (!session) {

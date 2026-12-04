@@ -234,12 +234,17 @@ export async function facetValues(f: Filters, viewer: Viewer): Promise<Facets> {
 const ORDER = sql`ORDER BY last_name NULLS LAST, first_name NULLS LAST, id`;
 
 export async function searchPeople(f: Filters, page: number, pageSize: number, viewer: Viewer) {
+  return searchPeopleAt(f, (page - 1) * pageSize, pageSize, viewer);
+}
+
+/** Recherche à partir d'une position quelconque (pagination libre, ex. serveur MCP). */
+export async function searchPeopleAt(f: Filters, offset: number, limit: number, viewer: Viewer) {
   const where = whereOf(await whereParts(f, viewer));
   const [[{ total }], rows] = await Promise.all([
     sql<{ total: number }[]>`SELECT count(*)::int AS total FROM people ${where}`,
-    sql<Person[]>`
-      SELECT id, ${sql(PERSON_KEYS)} FROM people ${where} ${ORDER}
-      LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
+    limit > 0
+      ? sql<Person[]>`SELECT id, ${sql(PERSON_KEYS)} FROM people ${where} ${ORDER} LIMIT ${limit} OFFSET ${offset}`
+      : Promise.resolve([] as Person[]),
   ]);
   return { total, rows: maskEmails(rows, viewer.noEmail) };
 }

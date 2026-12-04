@@ -99,6 +99,29 @@ async function migrate() {
     )`;
   await sql`ALTER TABLE saved_filters ENABLE ROW LEVEL SECURITY`;
 
+  // Serveur MCP : un jeton personnel par admin / super admin (seule son empreinte est stockée) et journal des appels
+  await sql`
+    CREATE TABLE IF NOT EXISTS mcp_tokens (
+      id           SERIAL PRIMARY KEY,
+      user_id      INTEGER NOT NULL UNIQUE REFERENCES app_users(id) ON DELETE CASCADE,
+      token_hash   TEXT NOT NULL UNIQUE,
+      created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+      last_used_at TIMESTAMPTZ
+    )`;
+  await sql`ALTER TABLE mcp_tokens ENABLE ROW LEVEL SECURITY`;
+  await sql`
+    CREATE TABLE IF NOT EXISTS mcp_log (
+      id        BIGSERIAL PRIMARY KEY,
+      user_id   INTEGER NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+      called_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      tool      TEXT NOT NULL,
+      summary   TEXT,
+      row_count INTEGER NOT NULL DEFAULT 0,
+      ok        BOOLEAN NOT NULL DEFAULT TRUE
+    )`;
+  await sql`CREATE INDEX IF NOT EXISTS mcp_log_user_idx ON mcp_log (user_id, called_at DESC)`;
+  await sql`ALTER TABLE mcp_log ENABLE ROW LEVEL SECURITY`;
+
   // Rôles : super_admin / admin / user
   const constraints = await sql<{ conname: string; def: string }[]>`
     SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint

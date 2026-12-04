@@ -29,6 +29,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               <>
                 <Link href="/admin/dashboard" className="hover:text-brand">Tableau de bord</Link>
                 <Link href="/admin/users" className="hover:text-brand">Utilisateurs</Link>
+                <Link href="/admin/mcp" className="hover:text-brand">MCP</Link>
               </>
             )}
           </nav>
