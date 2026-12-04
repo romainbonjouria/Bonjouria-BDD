@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import type { Person, PersonField } from "@/lib/fields";
 import { bulkDeletePeople } from "../admin/people/actions";
+import ColumnPicker, { useHiddenColumns } from "./column-picker";
 
 const CONFIRM_WORD_THRESHOLD = 100;
 
@@ -22,6 +23,9 @@ const COLUMNS: { key: PersonField; label: string; width: string }[] = [
   { key: "siren", label: "SIREN", width: "max-w-32" },
   { key: "siret", label: "SIRET", width: "max-w-40" },
 ];
+
+/** Colonnes que l'utilisateur peut masquer (bouton « Colonnes »). */
+const OPTIONAL_COLUMNS = [...COLUMNS.map(({ key, label }) => ({ key, label })), { key: "linkedin", label: "LinkedIn" }];
 
 /** Bord ombré à droite de la dernière colonne fixe. */
 const EDGE = "shadow-[6px_0_6px_-6px_rgba(15,23,42,0.25)]";
@@ -56,6 +60,9 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
   const [message, setMessage] = useState<{ ok?: string; error?: string } | null>(null);
   const [pending, startTransition] = useTransition();
   const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [hidden, setHidden] = useHiddenColumns();
+  const columns = COLUMNS.filter((c) => !hidden.has(c.key));
+  const showLinkedin = !hidden.has("linkedin");
 
   async function copyLink(id: number, url: string) {
     try {
@@ -128,6 +135,10 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
       {message?.ok && <p className="alert-ok">{message.ok}</p>}
       {message?.error && <p className="alert-error">{message.error}</p>}
 
+      <div className="flex justify-end">
+        <ColumnPicker columns={OPTIONAL_COLUMNS} hidden={hidden} onChange={setHidden} />
+      </div>
+
       {isAdmin && count > 0 && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-soft bg-indigo-50 px-3 py-2 text-sm">
           <span>
@@ -169,10 +180,10 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
               <th className={`${head("first")} px-3 py-3`}><div className={W.first}>Prénom</div></th>
               <th className={`${head("last")} px-3 py-3`}><div className={W.last}>Nom</div></th>
               <th className={`${head("email")} ${EDGE} px-3 py-3`}><div className={W.email}>Email</div></th>
-              {COLUMNS.map((c) => (
+              {columns.map((c) => (
                 <th key={c.label} className={`${head()} whitespace-nowrap px-3 py-3`}>{c.label}</th>
               ))}
-              <th className={`${head()} whitespace-nowrap px-3 py-3`}>LinkedIn</th>
+              {showLinkedin && <th className={`${head()} whitespace-nowrap px-3 py-3`}>LinkedIn</th>}
               {isAdmin && <th className={`${head()} px-3 py-3`} />}
             </tr>
           </thead>
@@ -199,29 +210,31 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
                     {hideEmails ? <span className="text-slate-400">Masqué</span> : p.email && <a href={`mailto:${p.email}`} className="text-indigo-600 hover:underline">{p.email}</a>}
                   </div>
                 </td>
-                {COLUMNS.map((c) => (
+                {columns.map((c) => (
                   <td key={c.label} className="whitespace-nowrap px-3 py-3">
                     <div className={`${c.width} truncate`} title={p[c.key] ?? undefined}>{p[c.key]}</div>
                   </td>
                 ))}
-                <td className="whitespace-nowrap px-3 py-3 text-xs leading-6">
-                  {p.linkedin && /^https?:\/\//i.test(p.linkedin) && (
-                    <span className="flex items-center gap-2">
-                      <a href={p.linkedin} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">
-                        LinkedIn
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => copyLink(p.id, p.linkedin!)}
-                        title="Copier le lien LinkedIn"
-                        aria-label="Copier le lien LinkedIn"
-                        className="rounded-md border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-500 transition hover:border-soft hover:bg-soft/40 hover:text-brand"
-                      >
-                        {copiedId === p.id ? "Copié ✓" : "Copier"}
-                      </button>
-                    </span>
-                  )}
-                </td>
+                {showLinkedin && (
+                  <td className="whitespace-nowrap px-3 py-3 text-xs leading-6">
+                    {p.linkedin && /^https?:\/\//i.test(p.linkedin) && (
+                      <span className="flex items-center gap-2">
+                        <a href={p.linkedin} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">
+                          LinkedIn
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => copyLink(p.id, p.linkedin!)}
+                          title="Copier le lien LinkedIn"
+                          aria-label="Copier le lien LinkedIn"
+                          className="rounded-md border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-500 transition hover:border-soft hover:bg-soft/40 hover:text-brand"
+                        >
+                          {copiedId === p.id ? "Copié ✓" : "Copier"}
+                        </button>
+                      </span>
+                    )}
+                  </td>
+                )}
                 {isAdmin && (
                   <td className="whitespace-nowrap px-3 py-3 text-xs leading-6">
                     <Link href={`/admin/people/${p.id}`} className="text-slate-500 hover:text-slate-900">Modifier</Link>
@@ -231,7 +244,7 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={COLUMNS.length + (isAdmin ? 6 : 5)} className="px-3 py-10 text-left text-slate-500">
+                <td colSpan={columns.length + (showLinkedin ? 1 : 0) + (isAdmin ? 5 : 4)} className="px-3 py-10 text-left text-slate-500">
                   <span className="sticky left-3">Aucun résultat.</span>
                 </td>
               </tr>
