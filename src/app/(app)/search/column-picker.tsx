@@ -1,58 +1,19 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 
-// Colonnes masquées du tableau de recherche, mémorisées dans le navigateur de chaque utilisateur.
-const STORAGE_KEY = "bonjouria.search.hiddenColumns";
-const CHANGE_EVENT = "bonjouria:hidden-columns";
-
-function subscribe(onChange: () => void) {
-  window.addEventListener("storage", onChange);
-  window.addEventListener(CHANGE_EVENT, onChange);
-  return () => {
-    window.removeEventListener("storage", onChange);
-    window.removeEventListener(CHANGE_EVENT, onChange);
-  };
-}
-
-function readStorage() {
-  try {
-    return localStorage.getItem(STORAGE_KEY) ?? "[]";
-  } catch {
-    return "[]";
-  }
-}
-
-/** Ensemble des colonnes masquées, et fonction pour le remplacer. */
-export function useHiddenColumns() {
-  const raw = useSyncExternalStore(subscribe, readStorage, () => "[]");
-  const hidden = useMemo(() => {
-    try {
-      const list = JSON.parse(raw);
-      return new Set<string>(Array.isArray(list) ? list.filter((k) => typeof k === "string") : []);
-    } catch {
-      return new Set<string>();
-    }
-  }, [raw]);
-  const setHidden = (next: Set<string>) => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify([...next]));
-    } catch {
-      // Stockage indisponible (navigation privée stricte) : le choix ne sera pas conservé
-    }
-    window.dispatchEvent(new Event(CHANGE_EVENT));
-  };
-  return [hidden, setHidden] as const;
-}
+export { useHiddenColumns } from "./table-prefs";
 
 type Props = {
   columns: { key: string; label: string }[];
   hidden: Set<string>;
   onChange: (next: Set<string>) => void;
+  /** Des colonnes ont une largeur choisie à la main : propose de revenir aux largeurs par défaut. */
+  onResetWidths?: () => void;
 };
 
 /** Bouton « Colonnes » : cases à cocher pour afficher ou masquer les colonnes facultatives. */
-export default function ColumnPicker({ columns, hidden, onChange }: Props) {
+export default function ColumnPicker({ columns, hidden, onChange, onResetWidths }: Props) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const shown = columns.filter((c) => !hidden.has(c.key)).length;
@@ -89,7 +50,7 @@ export default function ColumnPicker({ columns, hidden, onChange }: Props) {
       </button>
       {open && (
         <div className="absolute right-0 z-40 mt-1 w-60 rounded-xl border border-soft bg-white p-2 text-sm shadow-soft">
-          <p className="px-2 pb-1 text-xs text-slate-500">Prénom, Nom et Email restent toujours affichés.</p>
+          <p className="px-2 pb-1 text-xs text-slate-500">Prénom, Nom et Email restent toujours affichés. Glissez le bord d&apos;un en-tête pour changer sa largeur.</p>
           <ul className="max-h-80 overflow-auto">
             {columns.map((c) => (
               <li key={c.key}>
@@ -112,6 +73,15 @@ export default function ColumnPicker({ columns, hidden, onChange }: Props) {
               Tout masquer
             </button>
           </div>
+          {onResetWidths && (
+            <button
+              type="button"
+              className="mt-1 block w-full rounded-lg px-2 py-1.5 text-left text-xs text-slate-600 hover:bg-soft/40"
+              onClick={onResetWidths}
+            >
+              Remettre les largeurs par défaut
+            </button>
+          )}
         </div>
       )}
     </div>

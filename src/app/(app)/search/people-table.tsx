@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useRef, useEffect, useState, useTransition, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import type { Person, PersonField } from "@/lib/fields";
 import { bulkDeletePeople } from "../admin/people/actions";
-import ColumnPicker, { useHiddenColumns } from "./column-picker";
+import ColumnPicker from "./column-picker";
+import { clampWidth, useColumnWidths, useHiddenColumns } from "./table-prefs";
 
 const CONFIRM_WORD_THRESHOLD = 100;
 
@@ -29,7 +30,10 @@ const OPTIONAL_COLUMNS = [...COLUMNS.map(({ key, label }) => ({ key, label })), 
 
 /** Bord ombré à droite de la dernière colonne fixe. */
 const EDGE = "shadow-[6px_0_6px_-6px_rgba(15,23,42,0.25)]";
-const W = { first: "w-26 truncate", last: "w-30 truncate", email: "w-52 truncate" };
+/** Marges horizontales d'une cellule (px-3 de chaque côté), en px. */
+const PAD = 24;
+/** Largeurs par défaut (contenu hors marges, en px) des colonnes fixes ; les autres s'ajustent au contenu jusqu'à leur max-w. */
+const FIXED_DEFAULT: Record<string, number> = { first_name: 104, last_name: 120, email: 208 };
 
 type Props = {
   rows: Person[];
@@ -45,15 +49,73 @@ type Props = {
 };
 
 export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilters, hideEmails, offset = 0 }: Props) {
-  // Colonnes fixes empilées à gauche. Largeurs (marges comprises) : n° (+ case à cocher) 6rem ou 4.5rem, prénom 8rem, nom 9rem, email 16rem.
-  // Les largeurs sont portées par un bloc intérieur (W) : une cellule de tableau ignore max-width.
-  const left = isAdmin
-    ? { num: "left-0", first: "left-24", last: "left-56", email: "left-92" }
-    : { num: "left-0", first: "left-18", last: "left-50", email: "left-86" };
-  const numWidth = isAdmin ? "w-18" : "w-12";
+  const { widths, setWidth, resetWidths } = useColumnWidths();
+  // Largeur en cours de glissement (appliquée tout de suite, enregistrée au relâchement)
+  const [drag, setDrag] = useState<{ key: string; width: number } | null>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
+  const widthOf = (key: string): number | undefined => (drag?.key === key ? drag.width : (widths[key] ?? FIXED_DEFAULT[key]));
+  // Les largeurs sont portées par un bloc intérieur : une cellule de tableau ignore max-width.
+  const box = (key: string): CSSProperties | undefined => {
+    const w = widthOf(key);
+    return w ? { width: w, maxWidth: w } : undefined;
+  };
+
+  // Colonnes fixes empilées à gauche : chacune commence où finit la précédente (marges comprises).
+  const numWidth = isAdmin ? 72 : 48;
+  const firstLeft = numWidth + PAD;
+  const lastLeft = firstLeft + widthOf("first_name")! + PAD;
+  const left = { num: 0, first: firstLeft, last: lastLeft, email: lastLeft + widthOf("last_name")! + PAD };
+  const at = (k: keyof typeof left): CSSProperties => ({ left: left[k] });
   // En-tête collé en haut de la zone qui défile ; les cellules d'angle passent au-dessus de tout
-  const head = (k?: keyof typeof left) => (k ? `sticky top-0 ${left[k]} z-30 bg-inherit` : "sticky top-0 z-20 bg-inherit");
-  const cell = (k: keyof typeof left) => `sticky ${left[k]} z-10 bg-inherit`;
+  const head = (corner?: boolean) => (corner ? "sticky top-0 z-30 bg-inherit" : "sticky top-0 z-20 bg-inherit");
+  const cell = "sticky z-10 bg-inherit";
+
+  /** Glisser le bord droit d'un en-tête change la largeur de la colonne. */
+  function startResize(e: ReactPointerEvent<HTMLElement>, key: string) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    const inner = handle.parentElement?.querySelector<HTMLElement>("[data-col]");
+    const start = clampWidth(inner?.getBoundingClientRect().width ?? widthOf(key) ?? 120);
+    const x0 = e.clientX;
+    let width = start;
+    handle.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => {
+      width = clampWidth(start + ev.clientX - x0);
+      setDrag({ key, width });
+    };
+    const end = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", end);
+      handle.removeEventListener("pointercancel", end);
+      if (width !== start) setWidth(key, width);
+      setDrag(null);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+  }
+
+  /** Double-clic sur le bord : la colonne prend la largeur de son texte le plus long sur la page. */
+  function fitToContent(key: string) {
+    let max = 0;
+    tableRef.current?.querySelectorAll<HTMLElement>(`[data-col="${key}"]`).forEach((el) => {
+      max = Math.max(max, el.scrollWidth);
+    });
+    if (max > 0) setWidth(key, max + 2);
+  }
+
+  const resizer = (key: string, label: string) => (
+    <span
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={`Largeur de la colonne ${label}`}
+      title="Glisser pour changer la largeur · double-clic pour ajuster au texte"
+      onPointerDown={(e) => startResize(e, key)}
+      onDoubleClick={() => fitToContent(key)}
+      className={`absolute right-0 top-0 z-10 h-full w-2 cursor-col-resize touch-none select-none border-r-2 transition-colors hover:border-brand/60 ${drag?.key === key ? "border-brand" : "border-transparent"}`}
+    />
+  );
   const router = useRouter();
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [allMatching, setAllMatching] = useState(false);
@@ -136,7 +198,12 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
       {message?.error && <p className="alert-error">{message.error}</p>}
 
       <div className="flex justify-end">
-        <ColumnPicker columns={OPTIONAL_COLUMNS} hidden={hidden} onChange={setHidden} />
+        <ColumnPicker
+          columns={OPTIONAL_COLUMNS}
+          hidden={hidden}
+          onChange={setHidden}
+          onResetWidths={Object.keys(widths).length > 0 ? resetWidths : undefined}
+        />
       </div>
 
       {isAdmin && count > 0 && (
@@ -160,11 +227,11 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
       )}
 
       <div className="isolate max-h-[65vh] overflow-auto rounded-2xl bg-white shadow-soft">
-        <table className="w-max min-w-full text-sm">
+        <table ref={tableRef} className={`w-max min-w-full text-sm ${drag ? "cursor-col-resize select-none" : ""}`}>
           <thead className="text-left text-xs font-semibold uppercase tracking-wide text-brand-dark">
             <tr className="bg-[#f9eae8]">
-              <th className={`${head("num")} px-3 py-3`}>
-                <div className={`${numWidth} flex items-center gap-2`}>
+              <th className={`${head(true)} px-3 py-3`} style={at("num")}>
+                <div className="flex items-center gap-2" style={{ width: numWidth }}>
                   {isAdmin && (
                     <input
                       type="checkbox"
@@ -177,21 +244,38 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
                   <span>N°</span>
                 </div>
               </th>
-              <th className={`${head("first")} px-3 py-3`}><div className={W.first}>Prénom</div></th>
-              <th className={`${head("last")} px-3 py-3`}><div className={W.last}>Nom</div></th>
-              <th className={`${head("email")} ${EDGE} px-3 py-3`}><div className={W.email}>Email</div></th>
+              <th className={`${head(true)} px-3 py-3`} style={at("first")}>
+                <div data-col="first_name" className="truncate" style={box("first_name")}>Prénom</div>
+                {resizer("first_name", "Prénom")}
+              </th>
+              <th className={`${head(true)} px-3 py-3`} style={at("last")}>
+                <div data-col="last_name" className="truncate" style={box("last_name")}>Nom</div>
+                {resizer("last_name", "Nom")}
+              </th>
+              <th className={`${head(true)} ${EDGE} px-3 py-3`} style={at("email")}>
+                <div data-col="email" className="truncate" style={box("email")}>Email</div>
+                {resizer("email", "Email")}
+              </th>
               {columns.map((c) => (
-                <th key={c.label} className={`${head()} whitespace-nowrap px-3 py-3`}>{c.label}</th>
+                <th key={c.label} className={`${head()} whitespace-nowrap px-3 py-3`}>
+                  <div data-col={c.key} className="truncate" style={box(c.key)}>{c.label}</div>
+                  {resizer(c.key, c.label)}
+                </th>
               ))}
-              {showLinkedin && <th className={`${head()} whitespace-nowrap px-3 py-3`}>LinkedIn</th>}
+              {showLinkedin && (
+                <th className={`${head()} whitespace-nowrap px-3 py-3`}>
+                  <div data-col="linkedin" className="truncate" style={box("linkedin")}>LinkedIn</div>
+                  {resizer("linkedin", "LinkedIn")}
+                </th>
+              )}
               {isAdmin && <th className={`${head()} px-3 py-3`} />}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 align-top">
             {rows.map((p, i) => (
               <tr key={p.id} className={selected.has(p.id) || allMatching ? "bg-indigo-50" : "bg-white hover:bg-slate-50"}>
-                <td className={`${cell("num")} px-3 py-3`}>
-                  <div className={`${numWidth} flex items-center gap-2`}>
+                <td className={`${cell} px-3 py-3`} style={at("num")}>
+                  <div className="flex items-center gap-2" style={{ width: numWidth }}>
                     {isAdmin && (
                       <input
                         type="checkbox"
@@ -203,36 +287,42 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
                     <span className="text-xs tabular-nums text-slate-400">{(offset + i + 1).toLocaleString("fr-FR")}</span>
                   </div>
                 </td>
-                <td className={`${cell("first")} px-3 py-3 font-medium`}><div className={W.first} title={p.first_name ?? undefined}>{p.first_name}</div></td>
-                <td className={`${cell("last")} px-3 py-3 font-medium`}><div className={W.last} title={p.last_name ?? undefined}>{p.last_name}</div></td>
-                <td className={`${cell("email")} ${EDGE} px-3 py-3`}>
-                  <div className={W.email} title={hideEmails ? undefined : p.email ?? undefined}>
+                <td className={`${cell} px-3 py-3 font-medium`} style={at("first")}>
+                  <div data-col="first_name" className="truncate" style={box("first_name")} title={p.first_name ?? undefined}>{p.first_name}</div>
+                </td>
+                <td className={`${cell} px-3 py-3 font-medium`} style={at("last")}>
+                  <div data-col="last_name" className="truncate" style={box("last_name")} title={p.last_name ?? undefined}>{p.last_name}</div>
+                </td>
+                <td className={`${cell} ${EDGE} px-3 py-3`} style={at("email")}>
+                  <div data-col="email" className="truncate" style={box("email")} title={hideEmails ? undefined : p.email ?? undefined}>
                     {hideEmails ? <span className="text-slate-400">Masqué</span> : p.email && <a href={`mailto:${p.email}`} className="text-indigo-600 hover:underline">{p.email}</a>}
                   </div>
                 </td>
                 {columns.map((c) => (
                   <td key={c.label} className="whitespace-nowrap px-3 py-3">
-                    <div className={`${c.width} truncate`} title={p[c.key] ?? undefined}>{p[c.key]}</div>
+                    <div data-col={c.key} className={`${c.width} truncate`} style={box(c.key)} title={p[c.key] ?? undefined}>{p[c.key]}</div>
                   </td>
                 ))}
                 {showLinkedin && (
                   <td className="whitespace-nowrap px-3 py-3 text-xs leading-6">
-                    {p.linkedin && /^https?:\/\//i.test(p.linkedin) && (
-                      <span className="flex items-center gap-2">
-                        <a href={p.linkedin} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">
-                          LinkedIn
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() => copyLink(p.id, p.linkedin!)}
-                          title="Copier le lien LinkedIn"
-                          aria-label="Copier le lien LinkedIn"
-                          className="rounded-md border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-500 transition hover:border-soft hover:bg-soft/40 hover:text-brand"
-                        >
-                          {copiedId === p.id ? "Copié ✓" : "Copier"}
-                        </button>
-                      </span>
-                    )}
+                    <div data-col="linkedin" className="w-max overflow-hidden" style={box("linkedin")}>
+                      {p.linkedin && /^https?:\/\//i.test(p.linkedin) && (
+                        <span className="flex w-max items-center gap-2">
+                          <a href={p.linkedin} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">
+                            LinkedIn
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => copyLink(p.id, p.linkedin!)}
+                            title="Copier le lien LinkedIn"
+                            aria-label="Copier le lien LinkedIn"
+                            className="rounded-md border border-slate-200 px-1.5 py-0.5 text-[11px] text-slate-500 transition hover:border-soft hover:bg-soft/40 hover:text-brand"
+                          >
+                            {copiedId === p.id ? "Copié ✓" : "Copier"}
+                          </button>
+                        </span>
+                      )}
+                    </div>
                   </td>
                 )}
                 {isAdmin && (
