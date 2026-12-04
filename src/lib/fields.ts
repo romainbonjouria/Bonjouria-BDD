@@ -121,13 +121,15 @@ export function countActive(tree?: FilterTree) {
 export const FACET_FIELDS = ["sector", "city", "region", "job_family"] as const;
 export type FacetField = (typeof FACET_FIELDS)[number];
 
-export type Filters = { q?: string; space?: string; f?: FilterTree };
+/** list : identifiant d'une liste de contacts (n'affiche que ses fiches). */
+export type Filters = { q?: string; space?: string; list?: string; f?: FilterTree };
 
 /** Filtres → query string stable (sert aussi à reconnaître une recherche enregistrée). */
 export function filtersToQuery(filters: Filters, extra: Record<string, string> = {}) {
   const p = new URLSearchParams();
   if (filters.q) p.set("q", filters.q);
   if (filters.space) p.set("space", filters.space);
+  if (filters.list) p.set("list", filters.list);
   if (filters.f) p.set("f", JSON.stringify(filters.f));
   for (const [k, v] of Object.entries(extra)) p.set(k, v);
   return p.toString();
@@ -165,3 +167,42 @@ export function describeFilters(filters: Filters) {
 // Champs saisissables une fois pour tout un fichier importé (appliqués aux lignes où la cellule est vide)
 export const BATCH_FIELDS = ["sector", "city"] as const satisfies readonly PersonField[];
 export type BatchField = (typeof BATCH_FIELDS)[number];
+
+// ---------- Tri et taille de page du tableau ----------
+
+/** Colonnes sur lesquelles on peut trier en cliquant sur l'en-tête. */
+export const SORT_KEYS = [
+  "first_name", "last_name", "email", "phone", "job_title", "company", "sector", "city",
+  "postal_code", "region", "country", "idcc", "siren", "siret",
+] as const satisfies readonly PersonField[];
+export type SortKey = (typeof SORT_KEYS)[number];
+export type Sort = { key: SortKey; dir: "asc" | "desc" };
+
+export const PAGE_SIZES = [50, 100, 200] as const;
+export const DEFAULT_PAGE_SIZE = 50;
+
+type Params = Record<string, string | string[] | undefined> | URLSearchParams;
+const param = (params: Params, k: string) => {
+  const v = params instanceof URLSearchParams ? params.get(k) : params[k];
+  return (Array.isArray(v) ? v[0] : v) ?? undefined;
+};
+
+/** Tri demandé dans l'URL (?sort=company&dir=desc), ou null pour l'ordre par défaut (nom, prénom). */
+export function parseSort(params: Params): Sort | null {
+  const key = param(params, "sort");
+  if (!key || !(SORT_KEYS as readonly string[]).includes(key)) return null;
+  return { key: key as SortKey, dir: param(params, "dir") === "desc" ? "desc" : "asc" };
+}
+
+export function parsePageSize(params: Params): number {
+  const n = Number(param(params, "size"));
+  return (PAGE_SIZES as readonly number[]).includes(n) ? n : DEFAULT_PAGE_SIZE;
+}
+
+/** Paramètres d'affichage à garder d'une page à l'autre (tri, taille de page), sans les valeurs par défaut. */
+export function viewParams(sort: Sort | null, size: number): Record<string, string> {
+  return {
+    ...(sort ? { sort: sort.key, dir: sort.dir } : {}),
+    ...(size !== DEFAULT_PAGE_SIZE ? { size: String(size) } : {}),
+  };
+}

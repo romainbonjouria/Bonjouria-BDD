@@ -1,5 +1,6 @@
-import { getCurrentUser } from "@/lib/auth";
-import { PERSON_FIELDS, describeFilters, type Filters } from "@/lib/fields";
+import { getCurrentUser, type CurrentUser } from "@/lib/auth";
+import { PERSON_FIELDS, describeFilters, parseSort, type Filters } from "@/lib/fields";
+import { getContactList } from "@/lib/lists";
 import { sql } from "@/lib/db";
 import { groupQuota } from "@/lib/quotas";
 import { exportPeople, parseFilters, viewerOf } from "@/lib/people";
@@ -16,10 +17,13 @@ function cell(v: string | null) {
 
 /**
  * Nom du fichier : nom du filtre enregistré correspondant à la recherche, sinon description des filtres
- * (ex. « Email n'est pas vide et Poste contient Directeur - 2026-12-03.csv »).
+ * (ex. « Email n'est pas vide et Poste contient Directeur - 2026-12-03.csv »), précédée du nom de la liste exportée.
  */
-async function fileName(userId: number, filters: Filters) {
-  const label = (await savedFilterFor(userId, filters))?.name ?? describeFilters(filters);
+async function fileName(user: CurrentUser, filters: Filters) {
+  const list = filters.list ? await getContactList(user, Number(filters.list)) : null;
+  const label =
+    (await savedFilterFor(user.id, filters))?.name ??
+    [list?.name, describeFilters(filters)].filter(Boolean).join(" - ");
   const date = new Date().toISOString().slice(0, 10);
   const safe = label
     .replace(/[\x5c/:*?"<>|\x00-\x1f]+/g, " ") // caractères interdits dans un nom de fichier (Windows)
@@ -41,8 +45,10 @@ export async function GET(req: Request) {
   const user = await getCurrentUser();
   if (!user) return Response.json({ error: "Non authentifié" }, { status: 401 });
 
-  const filters = parseFilters(new URL(req.url).searchParams);
-  const rows = await exportPeople(filters, viewerOf(user));
+  const params = new URL(req.url).searchParams;
+  const filters = parseFilters(params);
+  // Même ordre que le tableau à l'écran
+  const rows = await exportPeople(filters, viewerOf(user), parseSort(params));
   // Quota mensuel d'exports du groupe (le super admin n'est pas concerné)
   if (user.role !== "super_admin" && user.group_id) {
     const quota = await groupQuota(user.group_id);
@@ -69,7 +75,7 @@ export async function GET(req: Request) {
   return new Response(csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": disposition(await fileName(user.id, filters)),
+      "Content-Disposition": disposition(await fileName(user, filters)),
       "Cache-Control": "no-store",
     },
   });

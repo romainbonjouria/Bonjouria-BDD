@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
-import { FACET_FIELDS, countActive, describeFilters, filtersToQuery } from "@/lib/fields";
+import { FACET_FIELDS, countActive, describeFilters, filtersToQuery, parsePageSize, parseSort, viewParams } from "@/lib/fields";
+import { getContactList, listContactLists } from "@/lib/lists";
 import { EXPORT_LIMIT, facetValues, parseFilters, searchPeople, viewerOf } from "@/lib/people";
 import { sql } from "@/lib/db";
 import { groupQuota } from "@/lib/quotas";
@@ -8,8 +9,6 @@ import { canonicalQuery, listSavedFilters } from "@/lib/saved-filters";
 import FilterBuilder from "./filter-builder";
 import PeopleTable from "./people-table";
 import SavedFilters from "./saved-filters";
-
-const PAGE_SIZE = 50;
 
 const toQuery = filtersToQuery;
 
@@ -22,6 +21,10 @@ export default async function SearchPage({
   const params = await searchParams;
   const filters = parseFilters(params);
   const page = Math.max(1, Number(params.page) || 1);
+  const sort = parseSort(params);
+  const pageSize = parsePageSize(params);
+  // Tri et taille de page conservés par la pagination, l'export et les nouvelles recherches
+  const view = viewParams(sort, pageSize);
 
   const viewer = viewerOf(user);
   // Le super admin peut restreindre la recherche à la base commune ou à l'espace privé d'une société
@@ -32,21 +35,51 @@ export default async function SearchPage({
   const quota = user.role !== "super_admin" && user.group_id ? await groupQuota(user.group_id) : null;
   const quotaLeft = quota?.maxExportsMonth != null ? Math.max(0, quota.maxExportsMonth - quota.exportedThisMonth) : null;
 
-  const [{ total, rows }, facets, saved] = await Promise.all([
-    searchPeople(filters, page, PAGE_SIZE, viewer),
+  const [{ total, rows }, facets, saved, lists, currentList] = await Promise.all([
+    searchPeople(filters, page, pageSize, viewer, sort),
     facetValues(filters, viewer),
     listSavedFilters(user.id),
+    listContactLists(user),
+    filters.list ? getContactList(user, Number(filters.list)) : Promise.resolve(null),
   ]);
   const currentQuery = toQuery(filters);
   const activeSaved = currentQuery ? (saved.find((s) => canonicalQuery(s.query) === currentQuery) ?? null) : null;
   const suggestions = Object.fromEntries(FACET_FIELDS.map((k) => [k, facets[k].map((o) => o.value)]));
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const pages = Math.max(1, Math.ceil(total / pageSize));
   // Des conditions désactivées (œil fermé) ou incomplètes ne comptent pas comme un filtre
-  const hasFilters = Boolean(filters.q || filters.space || countActive(filters.f) > 0);
+  const hasFilters = Boolean(filters.q || filters.space || filters.list || countActive(filters.f) > 0);
+  const resetHref = currentList ? `/search?list=${currentList.id}` : "/search";
 
   return (
     <div className="space-y-5">
+      {filters.list && (
+        currentList ? (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-soft bg-indigo-50 px-5 py-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold uppercase tracking-wide text-brand-dark">Liste de contacts</p>
+              <p className="truncate text-lg font-bold text-ink">{currentList.name}</p>
+            </div>
+            <span className="text-sm text-slate-600">
+              {currentList.items.toLocaleString("fr-FR")} contact{currentList.items > 1 ? "s" : ""}
+              {" · "}
+              {currentList.shared ? "partagée avec le groupe" : "privée"}
+              {currentList.owner_id !== user.id && currentList.owner_name && ` · créée par ${currentList.owner_name}`}
+            </span>
+            <div className="ml-auto flex gap-2">
+              <Link href="/lists" className="btn-secondary btn-sm">Toutes les listes</Link>
+              <Link href="/search" className="btn-secondary btn-sm">Quitter la liste</Link>
+            </div>
+          </div>
+        ) : (
+          <p className="alert-error">
+            Cette liste n&apos;existe pas ou ne vous est pas accessible. <Link href="/lists" className="underline">Voir mes listes</Link>
+          </p>
+        )
+      )}
+
       <form className="card flex flex-wrap items-end gap-3" method="get">
+        {filters.list && <input type="hidden" name="list" value={filters.list} />}
+        {Object.entries(view).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
         <FilterBuilder
           key={JSON.stringify(filters.f ?? null)}
           initial={filters.f}
@@ -74,7 +107,7 @@ export default async function SearchPage({
           </div>
         )}
         <div className="flex gap-2">
-          <Link href="/search" className="btn-secondary">Réinitialiser</Link>
+          <Link href={resetHref} className="btn-secondary">Réinitialiser</Link>
           <button className="btn-primary">Rechercher</button>
         </div>
       </form>
@@ -82,7 +115,7 @@ export default async function SearchPage({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-slate-600">
           <strong>{total.toLocaleString("fr-FR")}</strong> personne{total > 1 ? "s" : ""} trouvée{total > 1 ? "s" : ""}
-          {activeSaved ? <> pour « {activeSaved.name} »</> : hasFilters && " pour ces critères"}
+          {activeSaved ? <> pour « {activeSaved.name} »</> : currentList ? <> dans la liste</> : hasFilters && " pour ces critères"}
         </p>
         {total > 0 &&
           (quotaLeft !== null && Math.min(total, EXPORT_LIMIT) > quotaLeft ? (
@@ -91,7 +124,7 @@ export default async function SearchPage({
               {quotaLeft.toLocaleString("fr-FR")}. Affinez la recherche.
             </span>
           ) : (
-            <a href={`/api/export?${toQuery(filters)}`} className="btn-primary">
+            <a href={`/api/export?${toQuery(filters, sort ? { sort: sort.key, dir: sort.dir } : {})}`} className="btn-primary">
               ⬇ Exporter en CSV{total > EXPORT_LIMIT && ` (${EXPORT_LIMIT.toLocaleString("fr-FR")} max.)`}
               {quotaLeft !== null && <span className="font-normal opacity-80">· {quotaLeft.toLocaleString("fr-FR")} restantes ce mois</span>}
             </a>
@@ -105,14 +138,18 @@ export default async function SearchPage({
         filterQuery={toQuery(filters)}
         hasFilters={hasFilters}
         hideEmails={user.hide_emails}
-        offset={(page - 1) * PAGE_SIZE}
+        offset={(page - 1) * pageSize}
+        sort={sort}
+        pageSize={pageSize}
+        lists={lists.map((l) => ({ id: l.id, name: l.name, items: l.items, shared: l.shared }))}
+        currentList={currentList ? { id: currentList.id, name: currentList.name } : null}
       />
 
       {pages > 1 && (
         <nav className="flex items-center justify-center gap-2 text-sm">
-          {page > 1 && <Link className="btn-secondary btn-sm" href={`/search?${toQuery(filters, { page: String(page - 1) })}`}>← Précédent</Link>}
+          {page > 1 && <Link className="btn-secondary btn-sm" href={`/search?${toQuery(filters, { ...view, page: String(page - 1) })}`}>← Précédent</Link>}
           <span className="text-slate-600">Page {page} / {pages}</span>
-          {page < pages && <Link className="btn-secondary btn-sm" href={`/search?${toQuery(filters, { page: String(page + 1) })}`}>Suivant →</Link>}
+          {page < pages && <Link className="btn-secondary btn-sm" href={`/search?${toQuery(filters, { ...view, page: String(page + 1) })}`}>Suivant →</Link>}
         </nav>
       )}
     </div>

@@ -7,6 +7,7 @@ import { normalizeCompanyIds } from "./idcc-detect";
 import {
   FACET_FIELDS, FILTER_COLUMNS, FILTER_OPERATORS, LIST_OPERATORS, NO_VALUE_OPERATORS, PERSON_KEYS, isGroup, ruleActive, splitList,
   type Conjunction, type FacetField, type FilterColumn, type FilterGroup, type FilterRule, type FilterTree, type Filters, type Person, type PersonField,
+  type Sort,
 } from "./fields";
 
 type SearchParams = Record<string, string | string[] | undefined> | URLSearchParams;
@@ -64,6 +65,9 @@ export function parseFilters(params: SearchParams): Filters {
   // Espace de données (réservé au super admin, ignoré pour les autres) : "shared" ou id de groupe
   const space = first("space");
   if (space && (space === "shared" || /^\d+$/.test(space))) filters.space = space;
+  // Liste de contacts (l'accès à la liste est vérifié dans la requête)
+  const list = first("list");
+  if (list && /^\d{1,9}$/.test(list)) filters.list = list;
   const tree = parseTree(first("f")?.slice(0, 20_000));
   if (tree) filters.f = tree;
   return filters;
@@ -78,11 +82,12 @@ function contains(v: string) {
  * Qui regarde l'annuaire : détermine les fiches visibles (base commune et/ou espace privé du groupe)
  * et si les emails sont masqués.
  */
-export type Viewer = { noEmail: boolean; superAdmin: boolean; groupId: number | null; sharedAccess: boolean };
+export type Viewer = { userId: number; noEmail: boolean; superAdmin: boolean; groupId: number | null; sharedAccess: boolean };
 
 export const viewerOf = (u: {
-  role: string; hide_emails: boolean; group_id: number | null; shared_access: boolean;
+  id: number; role: string; hide_emails: boolean; group_id: number | null; shared_access: boolean;
 }): Viewer => ({
+  userId: u.id,
   noEmail: u.hide_emails,
   superAdmin: u.role === "super_admin",
   groupId: u.group_id,
@@ -191,6 +196,17 @@ async function conditions(f: Filters, viewer: Viewer) {
       : sql`concat_ws(' ', first_name, last_name, email, company, last_name, first_name)`;
     conds.push(sql`unaccent(${text}) ILIKE unaccent(${p})`);
   }
+  if (f.list) {
+    // Fiches de la liste, si elle est accessible : la sienne, partagée dans son groupe, ou n'importe laquelle pour le super admin
+    const access = viewer.superAdmin
+      ? sql`true`
+      : viewer.groupId === null
+        ? sql`l.owner_id = ${viewer.userId}`
+        : sql`(l.owner_id = ${viewer.userId} OR (l.shared AND l.group_id = ${viewer.groupId}))`;
+    conds.push(sql`id IN (
+      SELECT i.person_id FROM contact_list_items i JOIN contact_lists l ON l.id = i.list_id
+      WHERE l.id = ${Number(f.list)} AND ${access})`);
+  }
   conds.push(...(await treeSql(f.f, viewer)));
   return conds;
 }
@@ -233,17 +249,26 @@ export async function facetValues(f: Filters, viewer: Viewer): Promise<Facets> {
 
 const ORDER = sql`ORDER BY last_name NULLS LAST, first_name NULLS LAST, id`;
 
-export async function searchPeople(f: Filters, page: number, pageSize: number, viewer: Viewer) {
-  return searchPeopleAt(f, (page - 1) * pageSize, pageSize, viewer);
+/** Ordre des résultats : tri choisi (cellules vides en dernier, accents et casse ignorés), puis nom, prénom. */
+function orderSql(sort: Sort | null | undefined, viewer: Viewer) {
+  // Sans accès aux emails, trier dessus révélerait leur ordre
+  if (!sort || (sort.key === "email" && viewer.noEmail)) return ORDER;
+  const col = sql(sort.key);
+  const dir = sort.dir === "desc" ? sql`DESC` : sql`ASC`;
+  return sql`ORDER BY (nullif(trim(${col}), '') IS NULL), lower(unaccent(${col})) ${dir}, last_name NULLS LAST, first_name NULLS LAST, id`;
+}
+
+export async function searchPeople(f: Filters, page: number, pageSize: number, viewer: Viewer, sort?: Sort | null) {
+  return searchPeopleAt(f, (page - 1) * pageSize, pageSize, viewer, sort);
 }
 
 /** Recherche à partir d'une position quelconque (pagination libre, ex. serveur MCP). */
-export async function searchPeopleAt(f: Filters, offset: number, limit: number, viewer: Viewer) {
+export async function searchPeopleAt(f: Filters, offset: number, limit: number, viewer: Viewer, sort?: Sort | null) {
   const where = whereOf(await whereParts(f, viewer));
   const [[{ total }], rows] = await Promise.all([
     sql<{ total: number }[]>`SELECT count(*)::int AS total FROM people ${where}`,
     limit > 0
-      ? sql<Person[]>`SELECT id, ${sql(PERSON_KEYS)} FROM people ${where} ${ORDER} LIMIT ${limit} OFFSET ${offset}`
+      ? sql<Person[]>`SELECT id, ${sql(PERSON_KEYS)} FROM people ${where} ${orderSql(sort, viewer)} LIMIT ${limit} OFFSET ${offset}`
       : Promise.resolve([] as Person[]),
   ]);
   return { total, rows: maskEmails(rows, viewer.noEmail) };
@@ -251,11 +276,26 @@ export async function searchPeopleAt(f: Filters, offset: number, limit: number, 
 
 export const EXPORT_LIMIT = 100_000;
 
-export async function exportPeople(f: Filters, viewer: Viewer) {
+export async function exportPeople(f: Filters, viewer: Viewer, sort?: Sort | null) {
   const where = whereOf(await whereParts(f, viewer));
   const rows = await sql<Person[]>`
-    SELECT id, ${sql(PERSON_KEYS)} FROM people ${where} ${ORDER} LIMIT ${EXPORT_LIMIT}`;
+    SELECT id, ${sql(PERSON_KEYS)} FROM people ${where} ${orderSql(sort, viewer)} LIMIT ${EXPORT_LIMIT}`;
   return maskEmails(rows, viewer.noEmail);
+}
+
+/** Identifiants des fiches visibles correspondant aux filtres (ex. ajouter toute une recherche à une liste). */
+export async function matchingIds(f: Filters, viewer: Viewer, limit: number) {
+  const where = whereOf(await whereParts(f, viewer));
+  const rows = await sql<{ id: string }[]>`SELECT id FROM people ${where} ${ORDER} LIMIT ${limit}`;
+  return rows.map((r) => Number(r.id));
+}
+
+/** Parmi ces identifiants, ceux des fiches que l'utilisateur peut voir (espace de données). */
+export async function visibleIds(ids: number[], viewer: Viewer) {
+  if (!ids.length) return [];
+  const space = spaceCondition({}, viewer);
+  const rows = await sql<{ id: string }[]>`SELECT id FROM people WHERE id IN ${sql(ids)} ${space ? sql`AND ${space}` : sql``}`;
+  return rows.map((r) => Number(r.id));
 }
 
 export async function deletePeopleByIds(ids: number[]) {
@@ -266,7 +306,7 @@ export async function deletePeopleByIds(ids: number[]) {
 
 /** Supprime toutes les fiches correspondant aux filtres (sans filtre : toute la table). Super admin uniquement. */
 export async function deletePeopleMatching(f: Filters) {
-  const where = whereOf(await whereParts(f, { noEmail: false, superAdmin: true, groupId: null, sharedAccess: true }));
+  const where = whereOf(await whereParts(f, { userId: 0, noEmail: false, superAdmin: true, groupId: null, sharedAccess: true }));
   const res = await sql`DELETE FROM people ${where}`;
   return res.count;
 }

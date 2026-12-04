@@ -2,10 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useEffect, useState, useTransition, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import type { Person, PersonField } from "@/lib/fields";
+import { useRef, useEffect, useState, useTransition, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { DEFAULT_PAGE_SIZE, PAGE_SIZES, SORT_KEYS, type Person, type PersonField, type Sort } from "@/lib/fields";
 import { bulkDeletePeople } from "../admin/people/actions";
+import { removeFromList } from "../lists/actions";
+import AddToList, { type ListOption } from "./add-to-list";
 import ColumnPicker from "./column-picker";
+import PersonDrawer from "./person-drawer";
 import { clampWidth, useColumnWidths, useHiddenColumns } from "./table-prefs";
 
 const CONFIRM_WORD_THRESHOLD = 100;
@@ -46,9 +49,20 @@ type Props = {
   hideEmails?: boolean;
   /** Nombre de fiches des pages précédentes (numérotation des lignes). */
   offset?: number;
+  /** Tri courant (null : nom, prénom) et nombre de lignes par page. */
+  sort: Sort | null;
+  pageSize: number;
+  /** Listes où l'utilisateur peut ajouter des contacts. */
+  lists: ListOption[];
+  /** Liste affichée en ce moment (recherche limitée à ses contacts). */
+  currentList?: { id: number; name: string } | null;
 };
 
-export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilters, hideEmails, offset = 0 }: Props) {
+const SORTABLE = new Set<string>(SORT_KEYS);
+
+export default function PeopleTable({
+  rows, total, isAdmin, filterQuery, hasFilters, hideEmails, offset = 0, sort, pageSize, lists, currentList,
+}: Props) {
   const { widths, setWidth, resetWidths } = useColumnWidths();
   // Largeur en cours de glissement (appliquée tout de suite, enregistrée au relâchement)
   const [drag, setDrag] = useState<{ key: string; width: number } | null>(null);
@@ -61,7 +75,7 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
   };
 
   // Colonnes fixes empilées à gauche : chacune commence où finit la précédente (marges comprises).
-  const numWidth = isAdmin ? 72 : 48;
+  const numWidth = 72;
   const firstLeft = numWidth + PAD;
   const lastLeft = firstLeft + widthOf("first_name")! + PAD;
   const left = { num: 0, first: firstLeft, last: lastLeft, email: lastLeft + widthOf("last_name")! + PAD };
@@ -125,6 +139,47 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
   const [hidden, setHidden] = useHiddenColumns();
   const columns = COLUMNS.filter((c) => !hidden.has(c.key));
   const showLinkedin = !hidden.has("linkedin");
+  // Fiche ouverte dans le panneau latéral (position dans la page)
+  const [openIndex, setOpenIndex] = useState<number | null>(null);
+
+  /** Lien vers la recherche courante avec d'autres paramètres d'affichage (retour en page 1). */
+  function hrefWith(over: Record<string, string | null>) {
+    const p = new URLSearchParams(filterQuery);
+    const view: Record<string, string | null> = {
+      sort: sort?.key ?? null,
+      dir: sort?.dir ?? null,
+      size: pageSize !== DEFAULT_PAGE_SIZE ? String(pageSize) : null,
+      ...over,
+    };
+    for (const [k, v] of Object.entries(view)) if (v) p.set(k, v);
+    const q = p.toString();
+    return `/search${q ? "?" + q : ""}`;
+  }
+
+  /** En-tête cliquable : croissant, puis décroissant, puis retour à l'ordre par défaut. */
+  function sortLabel(key: string, label: string) {
+    if (!SORTABLE.has(key) || (key === "email" && hideEmails)) return label;
+    const active = sort?.key === key ? sort.dir : null;
+    const next = active === "asc" ? { sort: key, dir: "desc" } : active === "desc" ? { sort: null, dir: null } : { sort: key, dir: "asc" };
+    return (
+      <Link
+        href={hrefWith(next)}
+        scroll={false}
+        className={`inline-flex items-center gap-1 hover:text-brand ${active ? "text-brand" : ""}`}
+        title={active === "asc" ? "Trié de A à Z · cliquer pour Z à A" : active === "desc" ? "Trié de Z à A · cliquer pour revenir à l'ordre par défaut" : "Trier de A à Z"}
+      >
+        {label}
+        <span aria-hidden className={active ? "" : "text-slate-300"}>{active === "asc" ? "▲" : active === "desc" ? "▼" : "↕"}</span>
+      </Link>
+    );
+  }
+
+  /** Clic sur une ligne (hors lien, bouton, case, poignée, sélection de texte) : ouvre la fiche. */
+  function onRowClick(e: ReactMouseEvent, i: number) {
+    if ((e.target as HTMLElement).closest("a, button, input, label, [role=separator]")) return;
+    if (window.getSelection()?.toString()) return;
+    setOpenIndex(i);
+  }
 
   async function copyLink(id: number, url: string) {
     try {
@@ -143,6 +198,7 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
   useEffect(() => {
     setSelected(new Set());
     setAllMatching(false);
+    setOpenIndex(null);
   }, [rowsKey, filterQuery]);
 
   const pageAllSelected = rows.length > 0 && rows.every((r) => selected.has(r.id));
@@ -192,12 +248,40 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
     });
   }
 
+  /** Contacts visés par une action groupée. */
+  const selection = () => (allMatching ? { query: filterQuery } : { ids: [...selected] });
+
+  function onRemoveFromList() {
+    if (!currentList) return;
+    if (!confirm(`Retirer ${count.toLocaleString("fr-FR")} contact${count > 1 ? "s" : ""} de la liste « ${currentList.name} » ? Les fiches sont conservées.`)) return;
+    startTransition(async () => {
+      const res = await removeFromList(currentList.id, selection());
+      if ("error" in res) return setMessage({ error: res.error });
+      setMessage({ ok: `${res.removed} contact${res.removed > 1 ? "s" : ""} retiré${res.removed > 1 ? "s" : ""} de la liste.` });
+      clear();
+      router.refresh();
+    });
+  }
+
+  const opened = openIndex !== null ? rows[openIndex] : undefined;
+
   return (
     <div className="space-y-3">
       {message?.ok && <p className="alert-ok">{message.ok}</p>}
       {message?.error && <p className="alert-error">{message.error}</p>}
 
-      <div className="flex justify-end">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <label className="flex items-center gap-2 text-sm text-slate-600">
+          Afficher
+          <select
+            value={pageSize}
+            onChange={(e) => router.push(hrefWith({ size: Number(e.target.value) === DEFAULT_PAGE_SIZE ? null : e.target.value }), { scroll: false })}
+            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-sm outline-none focus:border-brand"
+          >
+            {PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+          lignes par page
+        </label>
         <ColumnPicker
           columns={OPTIONAL_COLUMNS}
           hidden={hidden}
@@ -206,7 +290,7 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
         />
       </div>
 
-      {isAdmin && count > 0 && (
+      {count > 0 && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-soft bg-indigo-50 px-3 py-2 text-sm">
           <span>
             <strong>{count.toLocaleString("fr-FR")}</strong> sélectionnée{count > 1 ? "s" : ""}
@@ -220,9 +304,19 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
           <button type="button" className="text-slate-600 underline" onClick={clear}>
             Désélectionner
           </button>
-          <button type="button" className="btn-danger btn-sm ml-auto" onClick={onDelete} disabled={pending}>
-            {pending ? "Suppression…" : `Supprimer (${count.toLocaleString("fr-FR")})`}
-          </button>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <AddToList lists={lists} selection={selection} excludeId={currentList?.id} align="right" />
+            {currentList && (
+              <button type="button" className="btn-secondary btn-sm" onClick={onRemoveFromList} disabled={pending}>
+                Retirer de la liste
+              </button>
+            )}
+            {isAdmin && (
+              <button type="button" className="btn-danger btn-sm" onClick={onDelete} disabled={pending}>
+                {pending ? "Suppression…" : `Supprimer ${currentList ? "les fiches " : ""}(${count.toLocaleString("fr-FR")})`}
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -232,33 +326,31 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
             <tr className="bg-[#f9eae8]">
               <th className={`${head(true)} px-3 py-3`} style={at("num")}>
                 <div className="flex items-center gap-2" style={{ width: numWidth }}>
-                  {isAdmin && (
-                    <input
-                      type="checkbox"
-                      aria-label="Tout sélectionner sur la page"
-                      checked={pageAllSelected}
-                      onChange={togglePage}
-                      disabled={rows.length === 0}
-                    />
-                  )}
+                  <input
+                    type="checkbox"
+                    aria-label="Tout sélectionner sur la page"
+                    checked={pageAllSelected}
+                    onChange={togglePage}
+                    disabled={rows.length === 0}
+                  />
                   <span>N°</span>
                 </div>
               </th>
               <th className={`${head(true)} px-3 py-3`} style={at("first")}>
-                <div data-col="first_name" className="truncate" style={box("first_name")}>Prénom</div>
+                <div data-col="first_name" className="truncate" style={box("first_name")}>{sortLabel("first_name", "Prénom")}</div>
                 {resizer("first_name", "Prénom")}
               </th>
               <th className={`${head(true)} px-3 py-3`} style={at("last")}>
-                <div data-col="last_name" className="truncate" style={box("last_name")}>Nom</div>
+                <div data-col="last_name" className="truncate" style={box("last_name")}>{sortLabel("last_name", "Nom")}</div>
                 {resizer("last_name", "Nom")}
               </th>
               <th className={`${head(true)} ${EDGE} px-3 py-3`} style={at("email")}>
-                <div data-col="email" className="truncate" style={box("email")}>Email</div>
+                <div data-col="email" className="truncate" style={box("email")}>{sortLabel("email", "Email")}</div>
                 {resizer("email", "Email")}
               </th>
               {columns.map((c) => (
                 <th key={c.label} className={`${head()} whitespace-nowrap px-3 py-3`}>
-                  <div data-col={c.key} className="truncate" style={box(c.key)}>{c.label}</div>
+                  <div data-col={c.key} className="truncate" style={box(c.key)}>{sortLabel(c.key, c.label)}</div>
                   {resizer(c.key, c.label)}
                 </th>
               ))}
@@ -273,17 +365,19 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
           </thead>
           <tbody className="divide-y divide-slate-100 align-top">
             {rows.map((p, i) => (
-              <tr key={p.id} className={selected.has(p.id) || allMatching ? "bg-indigo-50" : "bg-white hover:bg-slate-50"}>
+              <tr
+                key={p.id}
+                onClick={(e) => onRowClick(e, i)}
+                className={`cursor-pointer ${openIndex === i ? "bg-soft/50" : selected.has(p.id) || allMatching ? "bg-indigo-50" : "bg-white hover:bg-slate-50"}`}
+              >
                 <td className={`${cell} px-3 py-3`} style={at("num")}>
                   <div className="flex items-center gap-2" style={{ width: numWidth }}>
-                    {isAdmin && (
-                      <input
-                        type="checkbox"
-                        aria-label="Sélectionner"
-                        checked={allMatching || selected.has(p.id)}
-                        onChange={() => toggle(p.id)}
-                      />
-                    )}
+                    <input
+                      type="checkbox"
+                      aria-label="Sélectionner"
+                      checked={allMatching || selected.has(p.id)}
+                      onChange={() => toggle(p.id)}
+                    />
                     <span className="text-xs tabular-nums text-slate-400">{(offset + i + 1).toLocaleString("fr-FR")}</span>
                   </div>
                 </td>
@@ -342,6 +436,20 @@ export default function PeopleTable({ rows, total, isAdmin, filterQuery, hasFilt
           </tbody>
         </table>
       </div>
+
+      {opened && openIndex !== null && (
+        <PersonDrawer
+          key={opened.id}
+          person={opened}
+          hideEmails={hideEmails}
+          isAdmin={isAdmin}
+          lists={lists}
+          position={{ index: openIndex, count: rows.length }}
+          onPrev={openIndex > 0 ? () => setOpenIndex(openIndex - 1) : undefined}
+          onNext={openIndex < rows.length - 1 ? () => setOpenIndex(openIndex + 1) : undefined}
+          onClose={() => setOpenIndex(null)}
+        />
+      )}
     </div>
   );
 }

@@ -99,7 +99,7 @@ async function migrate() {
     )`;
   await sql`ALTER TABLE saved_filters ENABLE ROW LEVEL SECURITY`;
 
-  // Serveur MCP : un jeton personnel par admin / super admin (seule son empreinte est stockée) et journal des appels
+  // Serveur MCP : un jeton personnel par compte autorisé (seule son empreinte est stockée) et journal des appels
   await sql`
     CREATE TABLE IF NOT EXISTS mcp_tokens (
       id           SERIAL PRIMARY KEY,
@@ -123,6 +123,31 @@ async function migrate() {
   await sql`ALTER TABLE groups ADD COLUMN IF NOT EXISTS mcp_for_users BOOLEAN NOT NULL DEFAULT FALSE`;
   await sql`CREATE INDEX IF NOT EXISTS mcp_log_user_idx ON mcp_log (user_id, called_at DESC)`;
   await sql`ALTER TABLE mcp_log ENABLE ROW LEVEL SECURITY`;
+
+  // Listes de contacts : sélections faites à la main, partageables avec le groupe de leur créateur
+  await sql`
+    CREATE TABLE IF NOT EXISTS contact_lists (
+      id         SERIAL PRIMARY KEY,
+      name       TEXT NOT NULL,
+      owner_id   INTEGER REFERENCES app_users(id) ON DELETE SET NULL,
+      group_id   INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+      shared     BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`;
+  await sql`CREATE INDEX IF NOT EXISTS contact_lists_owner_idx ON contact_lists (owner_id)`;
+  await sql`CREATE INDEX IF NOT EXISTS contact_lists_group_idx ON contact_lists (group_id) WHERE shared`;
+  await sql`ALTER TABLE contact_lists ENABLE ROW LEVEL SECURITY`;
+  await sql`
+    CREATE TABLE IF NOT EXISTS contact_list_items (
+      list_id   INTEGER NOT NULL REFERENCES contact_lists(id) ON DELETE CASCADE,
+      person_id BIGINT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+      added_by  INTEGER REFERENCES app_users(id) ON DELETE SET NULL,
+      added_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (list_id, person_id)
+    )`;
+  await sql`CREATE INDEX IF NOT EXISTS contact_list_items_person_idx ON contact_list_items (person_id)`;
+  await sql`ALTER TABLE contact_list_items ENABLE ROW LEVEL SECURITY`;
 
   // Rôles : super_admin / admin / user
   const constraints = await sql<{ conname: string; def: string }[]>`
