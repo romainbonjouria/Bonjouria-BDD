@@ -54,8 +54,8 @@ type Props = {
   pageSize: number;
   /** Listes où l'utilisateur peut ajouter des contacts. */
   lists: ListOption[];
-  /** Liste affichée en ce moment (recherche limitée à ses contacts). */
-  currentList?: { id: number; name: string } | null;
+  /** Liste affichée en ce moment (recherche limitée à ses contacts). dynamic : liste à jour, sans retrait à la main. */
+  currentList?: { id: number; name: string; dynamic?: boolean } | null;
 };
 
 const SORTABLE = new Set<string>(SORT_KEYS);
@@ -306,7 +306,7 @@ export default function PeopleTable({
           </button>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <AddToList lists={lists} selection={selection} excludeId={currentList?.id} align="right" />
-            {currentList && (
+            {currentList && !currentList.dynamic && (
               <button type="button" className="btn-secondary btn-sm" onClick={onRemoveFromList} disabled={pending}>
                 Retirer de la liste
               </button>

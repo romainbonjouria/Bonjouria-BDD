@@ -4,6 +4,7 @@ import type { PendingQuery, Row } from "postgres";
 import { titleKey } from "./job-families";
 import { canonicalKey, groupFacet } from "./canonical";
 import { normalizeCompanyIds } from "./idcc-detect";
+import { listVisibility } from "./lists";
 import {
   FACET_FIELDS, FILTER_COLUMNS, FILTER_OPERATORS, LIST_OPERATORS, NO_VALUE_OPERATORS, PERSON_KEYS, isGroup, ruleActive, splitList,
   type Conjunction, type FacetField, type FilterColumn, type FilterGroup, type FilterRule, type FilterTree, type Filters, type Person, type PersonField,
@@ -183,9 +184,25 @@ async function treeSql(tree: FilterTree | undefined, viewer: Viewer): Promise<Fr
   return all ? [all] : [];
 }
 
+/**
+ * Condition « fiche de la liste » (tableau d'un fragment : un fragment n'est pas « await-able »).
+ * Liste figée : ses contacts. Liste à jour : ses filtres, rejoués (une liste à jour peut viser une autre liste, 3 niveaux au plus).
+ * Liste inaccessible : aucune fiche.
+ */
+async function listCondition(listId: number, viewer: Viewer, depth: number): Promise<Fragment[]> {
+  const access = viewer.superAdmin ? sql`true` : listVisibility(viewer.userId, viewer.groupId);
+  const [list] = await sql<{ query: string | null }[]>`
+    SELECT l.query FROM contact_lists l LEFT JOIN list_folders f ON f.id = l.folder_id WHERE l.id = ${listId} AND ${access}`;
+  if (!list) return [sql`false`];
+  if (list.query === null) return [sql`id IN (SELECT person_id FROM contact_list_items WHERE list_id = ${listId})`];
+  if (depth >= 3) return [sql`false`];
+  const inner = await conditions(parseFilters(new URLSearchParams(list.query)), viewer, depth + 1);
+  return inner.length ? [sql`(${inner.reduce((acc, c) => sql`${acc} AND ${c}`)})`] : [];
+}
+
 /** Conditions SQL des filtres. */
-async function conditions(f: Filters, viewer: Viewer) {
-  const conds = [];
+async function conditions(f: Filters, viewer: Viewer, depth = 0): Promise<Fragment[]> {
+  const conds: Fragment[] = [];
   const space = spaceCondition(f, viewer);
   if (space) conds.push(space);
   if (f.q) {
@@ -196,17 +213,7 @@ async function conditions(f: Filters, viewer: Viewer) {
       : sql`concat_ws(' ', first_name, last_name, email, company, last_name, first_name)`;
     conds.push(sql`unaccent(${text}) ILIKE unaccent(${p})`);
   }
-  if (f.list) {
-    // Fiches de la liste, si elle est accessible : la sienne, partagée dans son groupe, ou n'importe laquelle pour le super admin
-    const access = viewer.superAdmin
-      ? sql`true`
-      : viewer.groupId === null
-        ? sql`l.owner_id = ${viewer.userId}`
-        : sql`(l.owner_id = ${viewer.userId} OR (l.shared AND l.group_id = ${viewer.groupId}))`;
-    conds.push(sql`id IN (
-      SELECT i.person_id FROM contact_list_items i JOIN contact_lists l ON l.id = i.list_id
-      WHERE l.id = ${Number(f.list)} AND ${access})`);
-  }
+  if (f.list) conds.push(...(await listCondition(Number(f.list), viewer, depth)));
   conds.push(...(await treeSql(f.f, viewer)));
   return conds;
 }

@@ -18,7 +18,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </Link>
           <nav className="flex flex-wrap gap-5 text-sm font-medium text-slate-600">
             <Link href="/search" className="hover:text-brand">Recherche</Link>
-            <Link href="/lists" className="hover:text-brand">Listes</Link>
             {superAdmin && (
               <>
                 <Link href="/admin/import" className="hover:text-brand">Import CSV</Link>

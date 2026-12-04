@@ -148,6 +148,20 @@ async function migrate() {
     )`;
   await sql`CREATE INDEX IF NOT EXISTS contact_list_items_person_idx ON contact_list_items (person_id)`;
   await sql`ALTER TABLE contact_list_items ENABLE ROW LEVEL SECURITY`;
+  // Dossiers de listes (un niveau), partageables avec le groupe : un dossier partagé rend visibles toutes ses listes
+  await sql`
+    CREATE TABLE IF NOT EXISTS list_folders (
+      id         SERIAL PRIMARY KEY,
+      name       TEXT NOT NULL,
+      owner_id   INTEGER REFERENCES app_users(id) ON DELETE SET NULL,
+      group_id   INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+      shared     BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`;
+  await sql`ALTER TABLE list_folders ENABLE ROW LEVEL SECURITY`;
+  await sql`ALTER TABLE contact_lists ADD COLUMN IF NOT EXISTS folder_id INTEGER REFERENCES list_folders(id) ON DELETE SET NULL`;
+  // Liste « à jour automatiquement » : filtres de recherche rejoués à chaque ouverture (NULL : liste figée, contacts dans contact_list_items)
+  await sql`ALTER TABLE contact_lists ADD COLUMN IF NOT EXISTS query TEXT`;
 
   // Rôles : super_admin / admin / user
   const constraints = await sql<{ conname: string; def: string }[]>`
