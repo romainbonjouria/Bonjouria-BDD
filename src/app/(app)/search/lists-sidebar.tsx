@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition, type DragEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   deleteFolder, deleteList, moveList, newFolder, renameFolder, renameList, setFolderShared, setListShared,
 } from "../lists/actions";
@@ -38,7 +39,8 @@ export default function ListsSidebar({ folders, lists, activeListId, canShare }:
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
-  // Le menu s'affiche par-dessus la page (position fixe) : la colonne, qui défile, le couperait
+  // Le menu s'affiche par-dessus la page (position fixe, rendu dans <body>) : la colonne, qui défile et reste
+  // collée en haut, le couperait ou le ferait passer sous l'en-tête du tableau
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [moving, setMoving] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
@@ -128,13 +130,15 @@ export default function ListsSidebar({ folders, lists, activeListId, canShare }:
         >
           ···
         </button>
-        {open && menuPos && (
+        {open && menuPos && createPortal(
           <div
+            data-menu
             className="fixed z-50 max-h-[60vh] w-56 overflow-y-auto rounded-xl border border-soft bg-white p-1 text-sm font-normal shadow-soft"
             style={{ top: menuPos.top, left: menuPos.left }}
           >
             {children}
-          </div>
+          </div>,
+          document.body,
         )}
       </div>
     );
