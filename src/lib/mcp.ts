@@ -29,6 +29,11 @@ export async function revokeMcpToken(userId: number) {
   await sql`DELETE FROM mcp_tokens WHERE user_id = ${userId}`;
 }
 
+/** Retire l'URL MCP de tous les simples utilisateurs d'un groupe (le groupe n'autorise plus le MCP). */
+export async function revokeGroupUserTokens(groupId: number) {
+  await sql`DELETE FROM mcp_tokens t USING app_users u WHERE u.id = t.user_id AND u.group_id = ${groupId} AND u.role = 'user'`;
+}
+
 export async function mcpTokenInfo(userId: number) {
   const [row] = await sql<{ created_at: Date; last_used_at: Date | null }[]>`
     SELECT created_at, last_used_at FROM mcp_tokens WHERE user_id = ${userId}`;
@@ -37,14 +42,18 @@ export async function mcpTokenInfo(userId: number) {
 
 type McpUser = { id: number; username: string; role: Role; hide_emails: boolean; group_id: number | null; shared_access: boolean };
 
-/** Compte associé au jeton : actif, et toujours admin ou super admin (un rôle rétrogradé perd l'accès). */
+/**
+ * Compte associé au jeton : actif, et toujours autorisé (admin, super admin, ou utilisateur d'un groupe qui autorise le MCP).
+ * Un rôle rétrogradé ou un groupe qui retire l'autorisation coupe l'accès immédiatement.
+ */
 async function userForToken(token: string): Promise<McpUser | null> {
   if (!/^mcp_[A-Za-z0-9_-]{20,64}$/.test(token)) return null;
   await ensureSchema();
   const [user] = await sql<McpUser[]>`
     SELECT u.id, u.username, u.role, u.hide_emails, u.group_id, coalesce(g.shared_access, true) AS shared_access
     FROM mcp_tokens t JOIN app_users u ON u.id = t.user_id LEFT JOIN groups g ON g.id = u.group_id
-    WHERE t.token_hash = ${hashToken(token)} AND u.active AND u.role IN ('admin', 'super_admin')`;
+    WHERE t.token_hash = ${hashToken(token)} AND u.active
+      AND (u.role IN ('admin', 'super_admin') OR coalesce(g.mcp_for_users, false))`;
   if (user) await sql`UPDATE mcp_tokens SET last_used_at = now() WHERE user_id = ${user.id}`;
   return user ?? null;
 }
@@ -282,7 +291,7 @@ export async function handleMcpRequest(req: Request, token?: string) {
 
   const bearer = req.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
   const user = await userForToken((token ?? bearer ?? "").trim());
-  if (!user) return json(rpcError(null, -32001, "Jeton MCP invalide ou révoqué : générez une nouvelle URL dans BONJOUR IA (menu MCP)."), 401);
+  if (!user) return json(rpcError(null, -32001, "Jeton MCP invalide, révoqué ou accès MCP retiré : générez une nouvelle URL dans BONJOUR IA (menu MCP)."), 401);
 
   const body = await req.json().catch(() => undefined);
   if (body === undefined) return json(rpcError(null, -32700, "JSON invalide"), 400);

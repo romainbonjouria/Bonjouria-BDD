@@ -119,6 +119,8 @@ async function migrate() {
       row_count INTEGER NOT NULL DEFAULT 0,
       ok        BOOLEAN NOT NULL DEFAULT TRUE
     )`;
+  // Le groupe autorise ses simples utilisateurs à créer leur propre URL MCP
+  await sql`ALTER TABLE groups ADD COLUMN IF NOT EXISTS mcp_for_users BOOLEAN NOT NULL DEFAULT FALSE`;
   await sql`CREATE INDEX IF NOT EXISTS mcp_log_user_idx ON mcp_log (user_id, called_at DESC)`;
   await sql`ALTER TABLE mcp_log ENABLE ROW LEVEL SECURITY`;
 

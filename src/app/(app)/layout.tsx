@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireUser } from "@/lib/auth";
+import { canUseMcp, requireUser } from "@/lib/auth";
 import { isManager, isSuperAdmin, ROLE_LABEL } from "@/lib/roles";
 import { logout } from "../login/actions";
 
@@ -29,9 +29,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               <>
                 <Link href="/admin/dashboard" className="hover:text-brand">Tableau de bord</Link>
                 <Link href="/admin/users" className="hover:text-brand">Utilisateurs</Link>
-                <Link href="/admin/mcp" className="hover:text-brand">MCP</Link>
               </>
             )}
+            {canUseMcp(user) && <Link href="/mcp" className="hover:text-brand">MCP</Link>}
           </nav>
           <div className="ml-auto flex items-center gap-3 text-sm">
             <Link href="/account" className="text-slate-600 hover:text-brand">

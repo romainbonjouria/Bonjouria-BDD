@@ -19,8 +19,9 @@ export default function McpAccess({ hasToken, createdAt, lastUsedAt }: Props) {
   function generate() {
     if (hasToken && !confirm("Générer une nouvelle URL ? L'ancienne cessera immédiatement de fonctionner dans vos assistants IA.")) return;
     startTransition(async () => {
-      const { token } = await generateMcpToken();
-      setUrl(`${window.location.origin}/api/mcp/${token}`);
+      const res = await generateMcpToken();
+      if ("error" in res) return alert(res.error);
+      setUrl(`${window.location.origin}/api/mcp/${res.token}`);
     });
   }
 
@@ -51,7 +52,8 @@ export default function McpAccess({ hasToken, createdAt, lastUsedAt }: Props) {
         <p className="mt-1 text-sm text-slate-500">
           Branchez la base BONJOUR IA à un assistant IA (Claude, ChatGPT…) puis demandez-lui par exemple :{" "}
           <em>« Avec Bonjour IA BDD, extrais-moi tous les ingénieurs de Paris »</em>. L&apos;assistant voit les mêmes fiches que vous,
-          et chaque fiche extraite compte dans le quota d&apos;exports de votre groupe.
+          et chaque fiche extraite compte dans le quota d&apos;exports de votre groupe. Les demandes faites par l&apos;assistant sont
+          visibles par les administrateurs du groupe.
         </p>
       </div>
 
